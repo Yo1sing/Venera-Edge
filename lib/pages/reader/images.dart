@@ -53,6 +53,7 @@ class _ReaderImagesState extends State<_ReaderImages> {
       if (images.isEmpty) throw StateError('No pages in this chapter'.tl);
       setState(() {
         reader.images = images;
+        reader._loadedChapterSession = session;
         reader.isLoading = false;
         inProgress = false;
         reader._page = reader._jumpToLastPageOnLoad
@@ -94,31 +95,37 @@ class _ReaderImagesState extends State<_ReaderImages> {
           ),
         ),
       );
-    } else {
-      if (reader.mode.isGallery) {
-        var showComments =
-            appdata.settings.getReaderSetting(
-              reader.cid,
-              reader.type.sourceKey,
-              'showChapterComments',
-            ) ==
-            true;
-        var showCommentsAtEnd =
-            appdata.settings.getReaderSetting(
-              reader.cid,
-              reader.type.sourceKey,
-              'showChapterCommentsAtEnd',
-            ) ==
-            true;
-        return _GalleryMode(
-          key: Key(
-            '${reader.mode.key}_${reader.imagesPerPage}_${showComments}_$showCommentsAtEnd',
-          ),
-        );
-      }
-      if (reader.waterfallEnabled) return const _WaterfallMode();
-      return _ContinuousMode(key: Key(reader.mode.key));
     }
+    return ReadingTimeTracker(
+      comic: reader.widget.history,
+      child: _loadedImages(),
+    );
+  }
+
+  Widget _loadedImages() {
+    if (reader.mode.isGallery) {
+      var showComments =
+          appdata.settings.getReaderSetting(
+            reader.cid,
+            reader.type.sourceKey,
+            'showChapterComments',
+          ) ==
+          true;
+      var showCommentsAtEnd =
+          appdata.settings.getReaderSetting(
+            reader.cid,
+            reader.type.sourceKey,
+            'showChapterCommentsAtEnd',
+          ) ==
+          true;
+      return _GalleryMode(
+        key: Key(
+          '${reader.mode.key}_${reader.imagesPerPage}_${showComments}_$showCommentsAtEnd',
+        ),
+      );
+    }
+    if (reader.waterfallEnabled) return const _WaterfallMode();
+    return _ContinuousMode(key: Key(reader.mode.key));
   }
 }
 
@@ -723,7 +730,16 @@ class _ContinuousModeState extends State<_ContinuousMode>
     if (itemPositionsListener.itemPositions.value.isEmpty) {
       return;
     }
-    var page = itemPositionsListener.itemPositions.value.first.index;
+    final positions = itemPositionsListener.itemPositions.value;
+    var page = positions.first.index;
+    // A short final image may fit beneath the previous page at the scroll limit.
+    if (reader.chapter == reader.maxChapter &&
+        _scrollController?.hasClients == true &&
+        scrollController.position.extentAfter <= 0.5 &&
+        positions.any((item) => item.index == reader.maxPage &&
+            item.itemTrailingEdge > 0 && item.itemTrailingEdge <= 1.001)) {
+      page = reader.maxPage;
+    }
     page = page.clamp(1, reader.maxPage);
     if (page != reader.page) {
       reader.setPage(page);

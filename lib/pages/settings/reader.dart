@@ -361,6 +361,14 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           callback: () => context.to(() => _CustomImageProcessing()),
           actionTitle: "Edit".tl,
         ).toSliver(),
+        _SwitchSetting(
+          title: 'Remove from Read Later when complete'.tl,
+          settingKey: 'removeReadLaterOnComplete',
+          onChanged: () => widget.onChanged?.call('removeReadLaterOnComplete'),
+          comicId: isEnabledSpecificSettings ? widget.comicId : null,
+          comicSource: isEnabledSpecificSettings ? widget.comicSource : null,
+          useDeviceSettings: useDeviceSpecificSettings,
+        ).toSliver(),
         _SliderSetting(
           title: "Number of images preloaded".tl,
           settingsIndex: "preloadImageCount",

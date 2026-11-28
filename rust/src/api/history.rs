@@ -15,6 +15,7 @@ pub struct HistoryEntry {
     pub read_episodes: Vec<String>,
     pub max_page: Option<i32>,
     pub chapter_group: Option<i32>,
+    pub book_completed: Option<bool>,
 }
 
 pub struct ComicKey {

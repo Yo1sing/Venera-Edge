@@ -15,6 +15,7 @@ import 'package:venera_edge/foundation/favorites.dart';
 import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/foundation/js_engine.dart';
 import 'package:venera_edge/foundation/local.dart';
+import 'package:venera_edge/foundation/read_later.dart';
 import 'package:venera_edge/pages/reader/reader.dart';
 import 'package:venera_edge/src/rust/api/local.dart';
 import 'package:venera_edge/src/rust/frb_generated.dart';
@@ -81,6 +82,7 @@ void main() {
       await local.init();
       await LocalFavoritesManager().init();
       await HistoryManager().init();
+      await ReadLaterManager().init();
       writeChapter('ep2');
       writeChapter('ep3');
       final store = await LocalStore.open(path: '${root.path}/local.db');
@@ -133,6 +135,7 @@ void main() {
     }
 
     final history = History.fromModel(model: comic, ep: 2, page: 1);
+    ReadLaterManager().toggle(comic);
     Widget host(Widget child) => MaterialApp(
       navigatorKey: App.rootNavigatorKey,
       builder: (_, child) => Material(child: WindowFrame(child!)),
@@ -200,6 +203,7 @@ void main() {
     final dynamic reader = tester.state(find.byType(Reader));
     expect(reader.toPage(2), isTrue);
     await pumpUntil(() => history.ep == 2 && history.page == 2);
+    expect(ReadLaterManager().containsComic(comic), isTrue);
     expect(reader.toChapter(1, toLastPage: true), isTrue);
     await pumpUntil(
       () =>
@@ -215,6 +219,12 @@ void main() {
     );
     list().itemScrollController!.jumpTo(index: 5);
     await pumpUntil(() => history.ep == 2 && history.page == 1);
+    appdata.settings.setReaderSetting(
+      'waterfall',
+      'local',
+      'removeReadLaterOnComplete',
+      false,
+    );
     expect(reader.toChapter(3), isTrue);
     await pumpUntil(
       () =>
@@ -224,6 +234,20 @@ void main() {
     );
     expect(history.ep, 1);
     expect(list().itemCount, 5);
+    expect(reader.toPage(2), isTrue);
+    await pumpUntil(() => history.page == 2);
+    expect(ReadLaterManager().containsComic(comic), isTrue);
+    expect(reader.toPage(1), isTrue);
+    await pumpUntil(() => history.page == 1);
+    appdata.settings.setReaderSetting(
+      'waterfall',
+      'local',
+      'removeReadLaterOnComplete',
+      true,
+    );
+    expect(reader.toPage(2), isTrue);
+    await pumpUntil(() => !ReadLaterManager().containsComic(comic));
+    expect(history.bookCompleted, isTrue);
 
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(host(const SizedBox()));
@@ -231,6 +255,7 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
       local.dispose();
       HistoryManager().close();
+      ReadLaterManager().close();
       LocalFavoritesManager().close();
       JsEngine().dispose();
       await root.delete(recursive: true);

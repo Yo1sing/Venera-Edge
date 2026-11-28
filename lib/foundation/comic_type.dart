@@ -15,7 +15,7 @@ class ComicType {
     if(this == local) {
       return "local";
     } else {
-      return comicSource!.key;
+      return comicSource?.key ?? "Unknown:$value";
     }
   }
 
@@ -32,8 +32,11 @@ class ComicType {
   factory ComicType.fromKey(String key) {
     if(key == "local") {
       return local;
-    } else {
-      return ComicType(key.hashCode);
     }
+    if (key.startsWith('Unknown:')) {
+      final value = int.tryParse(key.substring(8));
+      if (value != null) return ComicType(value);
+    }
+    return ComicType(key.hashCode);
   }
 }

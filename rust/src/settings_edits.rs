@@ -270,6 +270,7 @@ fn reader_key(key: &str) -> bool {
             | "readerScreenPicNumberForPortrait"
             | "enableTapToTurnPages"
             | "reverseTapToTurnPages"
+            | "removeReadLaterOnComplete"
             | "enablePageAnimation"
             | "enableLongPressToZoom"
             | "longPressZoomPosition"

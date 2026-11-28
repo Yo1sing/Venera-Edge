@@ -34,6 +34,7 @@ import 'package:venera_edge/foundation/image_provider/history_image_provider.dar
 import 'package:venera_edge/foundation/image_provider/local_comic_image.dart';
 import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/foundation/read_later.dart';
 import 'package:venera_edge/foundation/res.dart';
 import 'package:venera_edge/network/cloudflare.dart';
 import 'package:venera_edge/pages/comic_details_page/comic_page.dart';

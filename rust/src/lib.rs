@@ -12,6 +12,7 @@ mod image_favorites;
 mod local;
 mod local_operations;
 mod local_storage;
+mod read_later;
 mod script;
 mod script_crypto;
 mod script_html;

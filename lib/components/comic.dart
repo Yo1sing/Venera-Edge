@@ -23,6 +23,21 @@ ImageProvider? _findImageProvider(Comic comic) {
   return image;
 }
 
+MenuEntry readLaterMenuEntry(BuildContext context, Comic comic) {
+  final manager = ReadLaterManager();
+  final queued = manager.containsComic(comic);
+  return MenuEntry(
+    icon: queued ? Icons.bookmark_remove_outlined : Icons.watch_later_outlined,
+    text: (queued ? 'Remove from read later' : 'Read later').tl,
+    onClick: () {
+      final added = manager.toggle(comic);
+      context.showMessage(
+        message: (added ? 'Added to read later' : 'Removed from read later').tl,
+      );
+    },
+  );
+}
+
 class ComicTile extends StatelessWidget {
   const ComicTile({
     super.key,
@@ -125,6 +140,7 @@ class ComicTile extends StatelessWidget {
           text: 'Block'.tl,
           onClick: () => block(context),
         ),
+        readLaterMenuEntry(context, comic),
         ...?menuOptions,
       ],
     );
@@ -140,10 +156,10 @@ class ComicTile extends StatelessWidget {
 
     var isFavorite = appdata.settings['showFavoriteStatusOnTile']
         ? LocalFavoritesManager()
-            .isExist(comic.id, ComicType(comic.sourceKey.hashCode))
+            .isExist(comic.id, ComicType.fromKey(comic.sourceKey))
         : false;
     var history = appdata.settings['showHistoryStatusOnTile']
-        ? HistoryManager().find(comic.id, ComicType(comic.sourceKey.hashCode))
+        ? HistoryManager().find(comic.id, ComicType.fromKey(comic.sourceKey))
         : null;
     if (history?.page == 0) {
       history!.page = 1;

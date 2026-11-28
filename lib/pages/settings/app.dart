@@ -135,6 +135,11 @@ class _AppSettingsState extends State<AppSettings> {
           actionTitle: 'Import'.tl,
         ).toSliver(),
         _CallbackSetting(
+          title: 'Reading statistics'.tl,
+          actionTitle: 'View'.tl,
+          callback: () => context.to(() => const ReadingStatisticsPage()),
+        ).toSliver(),
+        _CallbackSetting(
           title: "Data Sync".tl,
           callback: () async {
             showPopUpWidget(context, const _WebdavSetting());

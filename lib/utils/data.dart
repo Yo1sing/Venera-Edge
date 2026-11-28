@@ -7,6 +7,8 @@ import 'package:venera_edge/foundation/favorites.dart';
 import 'package:venera_edge/foundation/follow_updates.dart';
 import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/foundation/read_later.dart';
+import 'package:venera_edge/foundation/reading_statistics.dart';
 import 'package:venera_edge/utils/data_sync.dart';
 import 'package:venera_edge/src/rust/api/backup.dart' as backend;
 
@@ -36,6 +38,8 @@ Future<void> applyScheduledBackup(
       () async => jsonDecode(await controller.applyRestore(id: id)),
     );
     HistoryManager().notifyExternalChanges();
+    ReadLaterManager().notifyExternalChanges();
+    ReadingStatisticsManager().refresh();
     refreshFavorites();
     if (result['sourcesChanged'] == true) await ComicSourceManager().reload();
     final folder = appdata.settings['followUpdatesFolder'];

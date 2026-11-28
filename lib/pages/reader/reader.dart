@@ -30,7 +30,9 @@ import 'package:venera_edge/foundation/image_provider/reader_image.dart';
 import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/foundation/log.dart';
 import 'package:venera_edge/foundation/res.dart';
+import 'package:venera_edge/foundation/read_later.dart';
 import 'package:venera_edge/network/images.dart';
+import 'package:venera_edge/pages/reader/reading_time_tracker.dart';
 import 'package:venera_edge/pages/settings/settings_page.dart';
 import 'package:venera_edge/utils/clipboard_image.dart';
 import 'package:venera_edge/utils/data_sync.dart';
@@ -301,7 +303,10 @@ class _ReaderState extends State<Reader>
     focusNode.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     stopVolumeEvent();
+    final pendingHistory = _updateHistoryTimer?.isActive == true ? history : null;
+    _updateHistoryTimer?.cancel();
     Future.microtask(() {
+      if (pendingHistory != null) HistoryManager().addHistory(pendingHistory);
       DataSync().onDataChanged();
     });
     PaintingBinding.instance.imageCache.maximumSizeBytes = 100 << 20;
@@ -351,7 +356,19 @@ class _ReaderState extends State<Reader>
   /// `HistoryManager().addHistoryAsync` is a high-cost operation because it creates a new isolate.
   Timer? _updateHistoryTimer;
 
+  int? _loadedChapterSession;
+  bool _removedCompletedBook = false;
+  bool get _hasLoadedChapter =>
+      _loadedChapterSession == _chapterSession && images?.isNotEmpty == true;
+  bool get _atBookEnd =>
+      _hasLoadedChapter && chapter == maxChapter && page == maxPage;
+
   void updateHistory() {
+    if (!_removedCompletedBook && _atBookEnd &&
+        appdata.settings.getReaderSetting(cid, type.sourceKey, 'removeReadLaterOnComplete') == true) {
+      ReadLaterManager().remove(cid, type);
+      _removedCompletedBook = true;
+    }
     if (history != null) {
       // page >= maxPage handles both last image page and chapter comments page
       if (page >= maxPage) {
@@ -370,6 +387,9 @@ class _ReaderState extends State<Reader>
         }
       }
       history!.maxPage = images?.length ?? 1;
+      if (_hasLoadedChapter) {
+        history!.bookCompleted = history!.bookCompleted == true || _atBookEnd;
+      }
       if (widget.chapters?.isGrouped ?? false) {
         int g = 0;
         int c = chapter;

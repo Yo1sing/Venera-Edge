@@ -112,6 +112,7 @@ pub fn import(
                     max_page: row.get("max_page")?,
                     read_episodes: vec![episode.to_string()],
                     chapter_group: None,
+                    book_completed: None,
                 })?;
             }
         }

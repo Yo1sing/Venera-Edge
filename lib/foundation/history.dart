@@ -69,6 +69,9 @@ class History implements Comic {
   @override
   int? maxPage;
 
+  /// Null for history saved before full-book completion was recorded.
+  bool? bookCompleted;
+
   History.fromModel({
     required HistoryMixin model,
     required this.ep,
@@ -96,7 +99,8 @@ class History implements Comic {
       readEpisode = Set<String>.from(
         (map["readEpisode"] as List<dynamic>?)?.toSet() ?? const <String>{},
       ),
-      maxPage = map["max_page"];
+      maxPage = map["max_page"],
+      bookCompleted = map["book_completed"];
 
   @override
   String toString() {
@@ -187,6 +191,7 @@ class HistoryManager with ChangeNotifier {
     readEpisodes: item.readEpisode.toList(),
     maxPage: item.maxPage,
     chapterGroup: item.group,
+    bookCompleted: item.bookCompleted,
   );
 
   History _fromBackend(backend.HistoryEntry item) => History.fromMap({
@@ -200,6 +205,7 @@ class HistoryManager with ChangeNotifier {
     'page': item.page,
     'readEpisode': item.readEpisodes,
     'max_page': item.maxPage,
+    'book_completed': item.bookCompleted,
   })..group = item.chapterGroup;
 
   Future<void> addHistoryAsync(History newItem) async {

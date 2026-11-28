@@ -8,6 +8,7 @@ static WRITES: Mutex<()> = Mutex::new(());
 const DEVICE_ONLY: &[&str] = &[
     "proxy",
     "authorizationRequired",
+    "recordReadingStatistics",
     "customImageProcessing",
     "webdav",
     "disableSyncFields",

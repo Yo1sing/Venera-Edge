@@ -1,7 +1,13 @@
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{fs, path::Path};
-const DATABASES: &[&str] = &["history.db", "local_favorite.db", "cookie.db"];
+const DATABASES: &[&str] = &[
+    "history.db",
+    "local_favorite.db",
+    "cookie.db",
+    "read_later.db",
+    "reading_statistics.db",
+];
 
 pub fn export(directory: &str, cache: &str, sync: bool) -> Result<String> {
     export_with_data(directory, cache, sync, None)
@@ -190,11 +196,19 @@ pub fn prepare(input: &str, cache: &str, current_version: Option<i64>) -> Result
         let path = staging.path().join(name);
         if path.exists() {
             let db = rusqlite::Connection::open_with_flags(
-                path,
+                &path,
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
             )?;
             let check: String = db.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
             ensure!(check == "ok", "Corrupt database in backup: {name}");
+            match *name {
+                "read_later.db" => {
+                    drop(db);
+                    crate::read_later::validate_backup(&path)?;
+                }
+                "reading_statistics.db" => crate::api::reading_statistics::validate_backup(&db)?,
+                _ => {}
+            }
         }
     }
     ensure!(
@@ -311,6 +325,70 @@ impl Prepared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_reading_databases_restore_on_open_handles() -> Result<()> {
+        use crate::api::read_later::{ReadLaterEntry, ReadLaterStore};
+        use crate::api::reading_statistics::{ReadingDaySlice, ReadingStatisticsStore};
+
+        let root = tempfile::tempdir()?;
+        let cache = tempfile::tempdir()?;
+        let directory = root.path().to_str().unwrap();
+        let cache = cache.path().to_str().unwrap();
+        crate::settings::save(directory, json!({"settings":{},"searchHistory":[]}))?;
+        let old_backup = export(directory, cache, false)?;
+        let queue = ReadLaterStore::open(root.path().join("read_later.db").display().to_string())?;
+        let stats = ReadingStatisticsStore::open(
+            root.path()
+                .join("reading_statistics.db")
+                .display()
+                .to_string(),
+        )?;
+        let entry = ReadLaterEntry {
+            id: "shared".into(),
+            comic_type: 7,
+            source_key: "source".into(),
+            title: "待读".into(),
+            subtitle: String::new(),
+            description: String::new(),
+            tags: vec!["tag".into()],
+            cover: "cover.jpg".into(),
+            added_at: 100,
+        };
+        queue.add(vec![entry.clone()])?;
+        stats.record(
+            entry.id.clone(),
+            entry.comic_type,
+            entry.title.clone(),
+            String::new(),
+            entry.cover.clone(),
+            vec![ReadingDaySlice {
+                day: "2026-11-28".into(),
+                seconds: 52,
+                end_ms: 100_000,
+            }],
+        )?;
+        let summary = || stats.summary("2026-11-22".into(), "2026-11-28".into());
+        let before = summary()?;
+        assert_eq!(serde_json::from_str::<Value>(&before)?["total"], 52);
+
+        // A settings-only backup predates both stores and keeps local records.
+        prepare(&old_backup, cache, None)?
+            .unwrap()
+            .apply_checked(directory, None)?;
+        assert_eq!(queue.list(String::new())?, vec![entry.clone()]);
+        assert_eq!(summary()?, before);
+        let backup = export(directory, cache, true)?;
+        queue.clear()?;
+        stats.clear()?;
+        prepare(&backup, cache, None)?
+            .unwrap()
+            .apply_checked(directory, None)?;
+        assert_eq!(queue.list(String::new())?, vec![entry]);
+        assert_eq!(summary()?, before);
+        Ok(())
+    }
+
     #[test]
     fn rejects_live_sqlite_edits_and_reopens_existing_handles() -> Result<()> {
         let root = tempfile::tempdir()?;

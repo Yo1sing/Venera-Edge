@@ -95,6 +95,7 @@ class HistoryEntry {
   final List<String> readEpisodes;
   final int? maxPage;
   final int? chapterGroup;
+  final bool? bookCompleted;
 
   const HistoryEntry({
     required this.id,
@@ -108,6 +109,7 @@ class HistoryEntry {
     required this.readEpisodes,
     this.maxPage,
     this.chapterGroup,
+    this.bookCompleted,
   });
 
   @override
@@ -122,7 +124,8 @@ class HistoryEntry {
       page.hashCode ^
       readEpisodes.hashCode ^
       maxPage.hashCode ^
-      chapterGroup.hashCode;
+      chapterGroup.hashCode ^
+      bookCompleted.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -139,7 +142,8 @@ class HistoryEntry {
           page == other.page &&
           readEpisodes == other.readEpisodes &&
           maxPage == other.maxPage &&
-          chapterGroup == other.chapterGroup;
+          chapterGroup == other.chapterGroup &&
+          bookCompleted == other.bookCompleted;
 }
 
 class HistoryRefreshProgress {

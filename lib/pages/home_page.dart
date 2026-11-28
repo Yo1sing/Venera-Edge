@@ -11,6 +11,8 @@ import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/foundation/home_layout.dart';
 import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/foundation/read_later.dart';
+import 'package:venera_edge/foundation/reading_statistics.dart';
 import 'package:venera_edge/pages/comic_details_page/comic_page.dart';
 import 'package:venera_edge/pages/comic_source_page.dart';
 import 'package:venera_edge/pages/downloading_page.dart';
@@ -18,6 +20,9 @@ import 'package:venera_edge/pages/favorites/favorites_page.dart';
 import 'package:venera_edge/pages/follow_updates_page.dart';
 import 'package:venera_edge/pages/history_page.dart';
 import 'package:venera_edge/pages/image_favorites_page/image_favorites_page.dart';
+import 'package:venera_edge/pages/random_comic.dart';
+import 'package:venera_edge/pages/read_later_page.dart';
+import 'package:venera_edge/pages/reading_statistics_page.dart';
 import 'package:venera_edge/pages/search_page.dart';
 import 'package:venera_edge/utils/data_sync.dart';
 import 'package:venera_edge/utils/import_comic.dart';
@@ -59,7 +64,10 @@ class HomePage extends StatelessWidget {
     final modules = <String, Widget>{
       'search': const _SearchBar(),
       'sync': const _SyncDataWidget(),
+      'random': RandomComicCard(compact: layout.compact),
       'history': const _History(),
+      'readLater': const _ReadLaterPreview(),
+      'statistics': const _ReadingStatisticsPreview(),
       'local': const _Local(),
       'updates': FollowUpdatesWidget(compact: layout.compact),
       'sources': const _ComicSourceWidget(),
@@ -94,6 +102,81 @@ class HomePage extends StatelessWidget {
         child: context.width > changePoint
             ? content.paddingHorizontal(8)
             : content,
+      ),
+    );
+  }
+}
+
+class _ReadLaterPreview extends StatelessWidget {
+  const _ReadLaterPreview();
+
+  @override
+  Widget build(BuildContext context) {
+    final manager = ReadLaterManager();
+    return SliverToBoxAdapter(
+      child: ListenableBuilder(
+        listenable: manager,
+        builder: (context, _) {
+          final comics = manager.getAll();
+          final height = context.homeCoverHeight;
+          return Card(
+            margin: context.homeMargin,
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.watch_later_outlined),
+                  title: Text('Read later'.tl),
+                  subtitle: comics.isEmpty ? Text('No comics'.tl) : null,
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => context.to(() => const ReadLaterPage()),
+                ),
+                if (comics.isNotEmpty)
+                  SizedBox(
+                    height: height + 4,
+                    child: ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: comics.length,
+                      itemBuilder: (context, index) => SimpleComicTile(
+                        comic: comics[index],
+                        coverHeight: height,
+                        onTap: () => openReadLaterComic(context, comics[index]),
+                      ).paddingHorizontal(8).paddingVertical(2),
+                    ),
+                  ).paddingHorizontal(8).paddingBottom(context.compactHome ? 4 : 8),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ReadingStatisticsPreview extends StatelessWidget {
+  const _ReadingStatisticsPreview();
+
+  @override
+  Widget build(BuildContext context) {
+    final manager = ReadingStatisticsManager();
+    return SliverToBoxAdapter(
+      child: ListenableBuilder(
+        listenable: manager,
+        builder: (context, _) {
+          final summary = manager.summary(DateTime.now());
+          return Card(
+            margin: context.homeMargin,
+            child: ListTile(
+              leading: const Icon(Icons.insights_outlined),
+              title: Text('Reading statistics'.tl),
+              subtitle: Text(manager.isRecordingEnabled
+                  ? "${'Today'.tl} ${formatReadingDuration(summary.today)}  ·  "
+                    "${'Last 7 days'.tl} ${formatReadingDuration(summary.week)}"
+                  : 'Reading statistics paused'.tl),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.to(() => const ReadingStatisticsPage()),
+            ),
+          );
+        },
       ),
     );
   }

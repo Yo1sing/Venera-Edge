@@ -2,69 +2,81 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:venera_edge/foundation/home_layout.dart';
 
 void main() {
-  test(
-    'legacy settings and empty layouts use the existing Edge home order',
-    () {
-      for (final data in [
-        null,
-        {},
-        {'order': false, 'hidden': 42},
-      ]) {
-        final layout = HomeLayout.fromJson(data);
-        expect(layout.order, [
-          'search',
-          'sync',
-          'history',
-          'local',
-          'updates',
-          'sources',
-          'images',
-        ]);
-        expect(layout.hidden, isEmpty);
-        expect(layout.compact, isFalse);
-      }
-    },
-  );
+  test('empty layouts include the three reading modules in Prime order', () {
+    for (final data in [
+      null,
+      {},
+      {'order': false, 'hidden': 42},
+    ]) {
+      final layout = HomeLayout.fromJson(data);
+      expect(layout.order, [
+        'search',
+        'sync',
+        'random',
+        'history',
+        'readLater',
+        'statistics',
+        'local',
+        'updates',
+        'sources',
+        'images',
+      ]);
+      expect(layout.hidden, isEmpty);
+      expect(layout.compact, isFalse);
+    }
+  });
 
-  test('reordering Edge modules preserves imported Prime module slots', () {
-    final layout = HomeLayout.fromJson({
-      'order': [
+  test(
+    'imported modules retain their positions and visibility until moved',
+    () {
+      final layout = HomeLayout.fromJson({
+        'order': [
+          'history',
+          'statistics',
+          'search',
+          'search',
+          'invalid',
+          1,
+          'readLater',
+          'sync',
+        ],
+        'hidden': ['statistics', 'local', 'invalid', 1],
+      });
+      expect(layout.order, [
         'history',
         'statistics',
         'search',
-        'search',
-        'invalid',
-        1,
         'readLater',
         'sync',
+        'random',
+        'local',
+        'updates',
+        'sources',
+        'images',
+      ]);
+      expect(layout.hidden, {'local', 'statistics'});
+      layout.move('readLater', 'history');
+      expect(layout.order.take(3), ['readLater', 'history', 'statistics']);
+      expect(HomeLayout.fromJson(layout.toJson()).toJson(), layout.toJson());
+    },
+  );
+
+  test('old customized homes append the new modules after existing items', () {
+    final layout = HomeLayout.fromJson({
+      'order': [
+        'images',
+        'search',
+        'updates',
+        'local',
+        'history',
+        'sources',
+        'sync',
       ],
-      'hidden': ['statistics', 'local', 'invalid', 1],
+      'hidden': ['search'],
     });
-    layout.move('history', 'sync');
-    expect(layout.order, [
-      'search',
-      'sync',
-      'history',
-      'local',
-      'updates',
-      'sources',
-      'images',
-    ]);
-    expect(layout.toJson()['order'], [
-      'search',
-      'statistics',
-      'sync',
-      'readLater',
-      'history',
-      'local',
-      'updates',
-      'sources',
-      'images',
-    ]);
-    expect(layout.hidden, {'local', 'statistics'});
-    layout.move('history', 'search');
-    expect(layout.order.take(3), ['history', 'search', 'sync']);
-    expect(HomeLayout.fromJson(layout.toJson()).toJson(), layout.toJson());
+    expect(layout.order.sublist(7), ['random', 'readLater', 'statistics']);
+    expect(layout.order.first, 'images');
+    expect(layout.hidden, {'search'});
   });
 
   test(

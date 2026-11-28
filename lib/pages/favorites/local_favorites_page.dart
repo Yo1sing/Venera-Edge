@@ -112,14 +112,13 @@ class _LocalFavoritesPageState extends State<_LocalFavoritesPage> {
 
   List<FavoriteItem> filterComics(List<FavoriteItem> curComics) {
     return curComics.where((comic) {
-      var history =
-          HistoryManager().find(comic.id, ComicType(comic.sourceKey.hashCode));
-      if (readFilterSelect == "UnCompleted") {
-        return history == null || history.page != history.maxPage;
-      } else if (readFilterSelect == "Completed") {
-        return history != null && history.page == history.maxPage;
+      if (readFilterSelect != "UnCompleted" && readFilterSelect != "Completed") {
+        return true;
       }
-      return true;
+      final history = HistoryManager().find(comic.id, comic.type);
+      final completed = history != null &&
+          (history.bookCompleted ?? (history.page == history.maxPage));
+      return readFilterSelect == "Completed" ? completed : !completed;
     }).toList();
   }
 

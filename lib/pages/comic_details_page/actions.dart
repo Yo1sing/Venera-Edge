@@ -310,6 +310,11 @@ abstract mixin class _ComicPageActions {
           context.padding.top,
         ),
         [
+          readLaterMenuEntry(context, Comic(
+            comic.title, comic.cover, comic.id, comic.subTitle,
+            comic.plainTags, comic.description ?? '', comic.sourceKey,
+            comic.maxPage, null,
+          )),
           MenuEntry(
             icon: Icons.copy,
             text: "Copy Title".tl,

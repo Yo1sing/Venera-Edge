@@ -4,10 +4,12 @@ import 'dart:ui';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:venera_edge/foundation/history.dart';
+import 'package:venera_edge/foundation/reading_statistics.dart';
 
 import 'appdata.dart';
 import 'favorites.dart';
 import 'local.dart';
+import 'read_later.dart';
 
 export "widget_utils.dart";
 export "context.dart";
@@ -92,8 +94,10 @@ class _App {
     await Future.wait([
       data.init(),
       history.init(),
+      ReadingStatisticsManager().init(),
       favorites.init(),
       local.init(),
+      ReadLaterManager().init(),
     ]);
     await local.runOperation({'mode': 'recover'}, showProgress: false);
     await local.restoreDownloadingTasks();

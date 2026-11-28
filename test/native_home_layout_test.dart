@@ -8,6 +8,8 @@ import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/favorites.dart';
 import 'package:venera_edge/foundation/home_layout.dart';
+import 'package:venera_edge/foundation/read_later.dart';
+import 'package:venera_edge/foundation/reading_statistics.dart';
 import 'package:venera_edge/pages/favorites/favorites_page.dart';
 import 'package:venera_edge/pages/home_page.dart';
 import 'package:venera_edge/pages/main_page.dart';
@@ -43,12 +45,16 @@ void main() {
     await appdata.saveData(false);
     await AppTranslation.init();
     await favorites.init();
+    await ReadLaterManager().init();
+    await ReadingStatisticsManager().init();
     favorites.createFolder(previous['name'] as String);
     appdata.setImplicitData('favoriteFolder', previous);
     await appdata.saveImplicitData();
   });
   tearDownAll(() async {
     await appdata.flushSaves();
+    ReadLaterManager().close();
+    ReadingStatisticsManager().close();
     favorites.close();
     RustLib.dispose();
     await directory.delete(recursive: true);
@@ -92,6 +98,47 @@ void main() {
       expect(find.byType(HomeLayoutPage), findsNothing);
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets('all three reading tools open from a customized home', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+    final layout = HomeLayout.fromJson({
+      'order': ['readLater', 'random', 'statistics'],
+      'hidden': HomeLayout.titles.keys
+          .where((key) => !{'readLater', 'random', 'statistics'}.contains(key))
+          .toList(),
+    });
+    appdata.settings['homeLayout'] = layout.toJson();
+    await tester.pumpWidget(
+      MaterialApp(
+        navigatorKey: App.rootNavigatorKey,
+        home: const Scaffold(body: HomePage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Read later'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Search'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Random comic'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reading status'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Reading statistics'));
+    await tester.pumpAndSettle();
+    expect(find.text('Record reading statistics'), findsOneWidget);
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Total'), findsOneWidget);
+    expect(find.text('By comic'), findsOneWidget);
   });
 
   for (final width in [360.0, 1000.0]) {

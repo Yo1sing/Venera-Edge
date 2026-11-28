@@ -78,7 +78,7 @@ void main() {
       matching: find.byType(ReorderableDragStartListener),
     );
     final start = tester.getCenter(handle);
-    final target = tester.getCenter(find.byKey(const ValueKey('local')));
+    final target = tester.getCenter(find.byKey(const ValueKey('history')));
     final gesture = await tester.startGesture(start);
     await gesture.moveBy(const Offset(0, 18));
     await tester.pump();
@@ -92,7 +92,7 @@ void main() {
     final saved = await readFromDisk();
     expect(saved.hidden, {'search'});
     expect(saved.compact, isTrue);
-    expect(saved.order.take(3), ['sync', 'history', 'search']);
+    expect(saved.order.take(3), ['sync', 'random', 'search']);
     expect(saved.order.last, 'folder:$folder');
     expect(saved.folders, {'folder:$folder': folder});
     final synced = jsonDecode(
@@ -113,11 +113,10 @@ void main() {
       tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
       isTrue,
     );
+    final folderRow = find.byKey(const ValueKey('folder:$folder'));
+    await tester.scrollUntilVisible(folderRow, 180);
     await tapAndSave(
-      find.descendant(
-        of: find.byKey(const ValueKey('folder:$folder')),
-        matching: find.byTooltip('Delete'),
-      ),
+      find.descendant(of: folderRow, matching: find.byTooltip('Delete')),
     );
     expect((await readFromDisk()).folders, isEmpty);
     expect(favorites.existsFolder(folder), isTrue);

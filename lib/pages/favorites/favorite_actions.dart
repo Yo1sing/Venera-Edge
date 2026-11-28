@@ -80,13 +80,20 @@ String? validateFolderName(String newFolderName) {
   return null;
 }
 
-void addFavorite(List<Comic> comics) {
-  var folders = LocalFavoritesManager().folderNames;
+Future<void> addFavorite(List<Comic> comics) async {
+  final manager = LocalFavoritesManager();
+  var folders = manager.folderNames;
+  if (folders.isEmpty) {
+    await newFolder();
+    folders = manager.folderNames;
+    if (folders.isEmpty) return;
+  }
 
-  showDialog(
+  await showDialog<void>(
     context: App.rootContext,
     builder: (context) {
-      String? selectedFolder = appdata.settings['quickFavorite'];
+      final quick = appdata.settings['quickFavorite'];
+      String? selectedFolder = folders.contains(quick) ? quick : folders.singleOrNull;
 
       return StatefulBuilder(
         builder: (context, setState) {
@@ -111,11 +118,9 @@ void addFavorite(List<Comic> comics) {
                           name: comic.title,
                           coverPath: comic.cover,
                           author: comic.subtitle ?? '',
-                          type: ComicType(
-                            (comic.sourceKey == 'local'
-                                ? 0
-                                : comic.sourceKey.hashCode),
-                          ),
+                          type: comic is ReadLaterComic
+                              ? comic.type
+                              : ComicType.fromKey(comic.sourceKey),
                           tags: comic.tags ?? [],
                         ),
                       );

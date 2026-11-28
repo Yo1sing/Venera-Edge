@@ -228,6 +228,10 @@ class _WaterfallModeState extends _ContinuousModeState {
         }
       }
 
+      if (_chapters.last.number == reader.maxChapter && isAtEnd &&
+          visible.any((item) => item.index == itemCount - 2 && item.itemTrailingEdge <= 1.001)) {
+        current = (_chapters.last, _chapters.last.images.length);
+      }
       if (current case (final chapter, final page)) {
         if (reader.chapter != chapter.number || reader.page != page) {
           reader.chapter = chapter.number;
