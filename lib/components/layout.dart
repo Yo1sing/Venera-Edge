@@ -74,7 +74,9 @@ class SliverGridDelegateWithFixedHeight extends SliverGridDelegate {
 }
 
 class SliverGridDelegateWithComics extends SliverGridDelegate {
-  SliverGridDelegateWithComics();
+  SliverGridDelegateWithComics({this.footerExtent = 0});
+
+  final double footerExtent;
 
   final bool useBriefMode = appdata.settings['comicDisplayMode'] == 'brief';
 
@@ -98,7 +100,7 @@ class SliverGridDelegateWithComics extends SliverGridDelegate {
   SliverGridLayout getDetailedModeLayout(
       SliverConstraints constraints, double scale) {
     const minCrossAxisExtent = 360;
-    final itemHeight = 152 * scale;
+    final itemHeight = 152 * scale + footerExtent;
     final width = constraints.crossAxisExtent;
     var crossItems = width ~/ minCrossAxisExtent;
     crossItems = math.max(1, crossItems);
@@ -127,7 +129,8 @@ class SliverGridDelegateWithComics extends SliverGridDelegate {
       constraints.crossAxisExtent - crossAxisSpacing * (crossAxisCount - 1),
     );
     final double childCrossAxisExtent = usableCrossAxisExtent / crossAxisCount;
-    final double childMainAxisExtent = childCrossAxisExtent / childAspectRatio;
+    final double childMainAxisExtent =
+        childCrossAxisExtent / childAspectRatio + footerExtent;
     return SliverGridRegularTileLayout(
       crossAxisCount: crossAxisCount,
       mainAxisStride: childMainAxisExtent,
@@ -141,7 +144,8 @@ class SliverGridDelegateWithComics extends SliverGridDelegate {
   @override
   bool shouldRelayout(covariant SliverGridDelegate oldDelegate) {
     if (oldDelegate is! SliverGridDelegateWithComics) return true;
-    if (oldDelegate.scale != scale ||
+    if (oldDelegate.footerExtent != footerExtent ||
+        oldDelegate.scale != scale ||
         oldDelegate.useBriefMode != useBriefMode) {
       return true;
     }

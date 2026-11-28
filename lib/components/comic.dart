@@ -3,6 +3,7 @@ part of 'components.dart';
 ImageProvider? _findImageProvider(Comic comic) {
   ImageProvider image;
   if (comic is LocalComic) {
+    if (comic.isMissing) return null;
     image = LocalComicImageProvider(comic);
   } else if (comic is History) {
     image = HistoryImageProvider(comic);
@@ -110,6 +111,11 @@ class ComicTile extends StatelessWidget {
           icon: Icons.chrome_reader_mode_outlined,
           text: 'Details'.tl,
           onClick: () {
+            final entry = comic;
+            if (entry is LocalComic) {
+              showLocalComicDetails(context, entry);
+              return;
+            }
             App.mainNavigatorKey?.currentContext?.to(
               () => ComicPage(
                 id: comic.id,
@@ -758,6 +764,7 @@ class SliverGridComics extends StatefulWidget {
       required this.comics,
       this.onLastItemBuild,
       this.badgeBuilder,
+      this.footerBuilder,
       this.menuBuilder,
       this.onTap,
       this.onLongPressed,
@@ -766,6 +773,8 @@ class SliverGridComics extends StatefulWidget {
   final List<Comic> comics;
 
   final Map<Comic, bool>? selections;
+
+  final Widget Function(Comic)? footerBuilder;
 
   final void Function()? onLastItemBuild;
 
@@ -843,6 +852,7 @@ class _SliverGridComicsState extends State<SliverGridComics> {
       comics: comics,
       heroIDs: heroIDs,
       selection: widget.selections,
+      footerBuilder: widget.footerBuilder,
       onLastItemBuild: widget.onLastItemBuild,
       badgeBuilder: widget.badgeBuilder,
       menuBuilder: widget.menuBuilder,
@@ -856,6 +866,7 @@ class _SliverGridComics extends StatelessWidget {
   const _SliverGridComics({
     required this.comics,
     required this.heroIDs,
+    this.footerBuilder,
     this.onLastItemBuild,
     this.badgeBuilder,
     this.menuBuilder,
@@ -869,6 +880,8 @@ class _SliverGridComics extends StatelessWidget {
   final List<int> heroIDs;
 
   final Map<Comic, bool>? selection;
+
+  final Widget Function(Comic)? footerBuilder;
 
   final void Function()? onLastItemBuild;
 
@@ -891,7 +904,7 @@ class _SliverGridComics extends StatelessWidget {
         var isSelected = selection == null
             ? false
             : selection![comics[index]] ?? false;
-        var comic = ComicTile(
+        Widget comic = ComicTile(
           comic: comics[index],
           badge: badge,
           menuOptions: menuBuilder?.call(comics[index]),
@@ -903,11 +916,16 @@ class _SliverGridComics extends StatelessWidget {
               : null,
           heroID: heroIDs[index],
         );
+        if (footerBuilder != null) {
+          comic = Column(
+            children: [Expanded(child: comic), footerBuilder!(comics[index])],
+          );
+        }
         if (selection == null) {
           return comic;
         }
         return AnimatedContainer(
-          key: ValueKey(comics[index].id),
+          key: ValueKey((comics[index].sourceKey, comics[index].id)),
           duration: const Duration(milliseconds: 150),
           decoration: BoxDecoration(
             color: isSelected
@@ -921,7 +939,11 @@ class _SliverGridComics extends StatelessWidget {
           child: comic,
         );
       }, childCount: comics.length),
-      gridDelegate: SliverGridDelegateWithComics(),
+      gridDelegate: SliverGridDelegateWithComics(
+        footerExtent: footerBuilder == null
+            ? 0
+            : MediaQuery.textScalerOf(context).scale(14) + 8,
+      ),
     );
   }
 }

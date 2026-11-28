@@ -52,7 +52,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -820058878;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1736613105;
 
 // Section: executor
 
@@ -6150,6 +6150,54 @@ fn wire__crate__api__local__LocalOperation_start_impl(
         },
     )
 }
+fn wire__crate__api__local__LocalStore_categories_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LocalStore_categories",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocalStore>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::local::LocalStore::categories(&*api_that_guard)?;
+                    Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
 fn wire__crate__api__local__LocalStore_close_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -6246,6 +6294,56 @@ fn wire__crate__api__local__LocalStore_count_impl(
         },
     )
 }
+fn wire__crate__api__local__LocalStore_create_category_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LocalStore_create_category",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocalStore>,
+            >>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::local::LocalStore::create_category(&*api_that_guard, api_name)?;
+                    Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
 fn wire__crate__api__local__LocalStore_delete_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -6290,6 +6388,56 @@ fn wire__crate__api__local__LocalStore_delete_impl(
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok =
                         crate::api::local::LocalStore::delete(&*api_that_guard, api_keys_json)?;
+                    Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
+fn wire__crate__api__local__LocalStore_delete_category_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LocalStore_delete_category",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocalStore>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <i64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::local::LocalStore::delete_category(&*api_that_guard, api_id)?;
                     Ok(output_ok)
                 })(),
             )
@@ -6570,6 +6718,118 @@ fn wire__crate__api__local__LocalStore_list_impl(
         },
     )
 }
+fn wire__crate__api__local__LocalStore_list_category_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LocalStore_list_category",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocalStore>,
+            >>::sse_decode(&mut deserializer);
+            let api_sort = <String>::sse_decode(&mut deserializer);
+            let api_keyword = <Option<String>>::sse_decode(&mut deserializer);
+            let api_folder = <Option<i64>>::sse_decode(&mut deserializer);
+            let api_uncategorized = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::local::LocalStore::list_category(
+                        &*api_that_guard,
+                        api_sort,
+                        api_keyword,
+                        api_folder,
+                        api_uncategorized,
+                    )?;
+                    Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
+fn wire__crate__api__local__LocalStore_move_comics_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LocalStore_move_comics",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocalStore>,
+            >>::sse_decode(&mut deserializer);
+            let api_keys = <Vec<crate::api::history::ComicKey>>::sse_decode(&mut deserializer);
+            let api_folder = <Option<i64>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::local::LocalStore::move_comics(
+                        &*api_that_guard,
+                        api_keys,
+                        api_folder,
+                    )?;
+                    Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
 fn wire__crate__api__local__LocalStore_next_id_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -6655,6 +6915,106 @@ fn wire__crate__api__local__LocalStore_open_impl(
         },
     )
 }
+fn wire__crate__api__local__LocalStore_order_categories_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LocalStore_order_categories",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocalStore>,
+            >>::sse_decode(&mut deserializer);
+            let api_ids = <Vec<i64>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::local::LocalStore::order_categories(&*api_that_guard, api_ids)?;
+                    Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
+fn wire__crate__api__local__LocalStore_order_comics_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LocalStore_order_comics",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocalStore>,
+            >>::sse_decode(&mut deserializer);
+            let api_keys = <Vec<crate::api::history::ComicKey>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::local::LocalStore::order_comics(&*api_that_guard, api_keys)?;
+                    Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
 fn wire__crate__api__local__LocalStore_reading_start_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -6702,6 +7062,60 @@ fn wire__crate__api__local__LocalStore_reading_start_impl(
                         &*api_that_guard,
                         api_id,
                         api_comic_type,
+                    )?;
+                    Ok(output_ok)
+                })(),
+            )
+        },
+    )
+}
+fn wire__crate__api__local__LocalStore_rename_category_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "LocalStore_rename_category",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocalStore>,
+            >>::sse_decode(&mut deserializer);
+            let api_id = <i64>::sse_decode(&mut deserializer);
+            let api_name = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                (move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::local::LocalStore::rename_category(
+                        &*api_that_guard,
+                        api_id,
+                        api_name,
                     )?;
                     Ok(output_ok)
                 })(),
@@ -11736,6 +12150,18 @@ impl SseDecode for crate::api::media::ImageProgress {
     }
 }
 
+impl SseDecode for Vec<i64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<i64>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -11781,6 +12207,18 @@ impl SseDecode for Vec<crate::api::http::HttpHeader> {
         let mut ans_ = vec![];
         for idx_ in 0..len_ {
             ans_.push(<crate::api::http::HttpHeader>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::local::LocalCategory> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = vec![];
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::local::LocalCategory>::sse_decode(deserializer));
         }
         return ans_;
     }
@@ -11883,6 +12321,18 @@ impl SseDecode for Vec<crate::api::tags::TagSuggestion> {
             ans_.push(<crate::api::tags::TagSuggestion>::sse_decode(deserializer));
         }
         return ans_;
+    }
+}
+
+impl SseDecode for crate::api::local::LocalCategory {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_id = <i64>::sse_decode(deserializer);
+        let mut var_name = <String>::sse_decode(deserializer);
+        return crate::api::local::LocalCategory {
+            id: var_id,
+            name: var_name,
+        };
     }
 }
 
@@ -12393,168 +12843,168 @@ fn pde_ffi_dispatcher_primary_impl(
         114 => {
             wire__crate__api__local__LocalOperation_start_impl(port, ptr, rust_vec_len, data_len)
         }
-        124 => wire__crate__api__local__LocalStore_open_impl(port, ptr, rust_vec_len, data_len),
-        132 => wire__crate__api__read_later__ReadLaterStore_open_impl(
+        129 => wire__crate__api__local__LocalStore_open_impl(port, ptr, rust_vec_len, data_len),
+        140 => wire__crate__api__read_later__ReadLaterStore_open_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        138 => wire__crate__api__reading_statistics__ReadingStatisticsStore_open_impl(
+        146 => wire__crate__api__reading_statistics__ReadingStatisticsStore_open_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        141 => wire__crate__api__script__ScriptRuntime_await_promise_impl(
+        149 => wire__crate__api__script__ScriptRuntime_await_promise_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        143 => wire__crate__api__script__ScriptRuntime_configure_impl(
+        151 => wire__crate__api__script__ScriptRuntime_configure_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        146 => wire__crate__api__script__ScriptRuntime_initialize_source_impl(
+        154 => wire__crate__api__script__ScriptRuntime_initialize_source_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        148 => wire__crate__api__script__ScriptRuntime_next_event_impl(
+        156 => wire__crate__api__script__ScriptRuntime_next_event_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        149 => wire__crate__api__script__ScriptRuntime_open_impl(port, ptr, rust_vec_len, data_len),
-        150 => wire__crate__api__script__ScriptRuntime_parse_source_impl(
+        157 => wire__crate__api__script__ScriptRuntime_open_impl(port, ptr, rust_vec_len, data_len),
+        158 => wire__crate__api__script__ScriptRuntime_parse_source_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        154 => wire__crate__api__sources__SourceManager_begin_edit_impl(
+        162 => wire__crate__api__sources__SourceManager_begin_edit_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        155 => {
+        163 => {
             wire__crate__api__sources__SourceManager_catalog_impl(port, ptr, rust_vec_len, data_len)
         }
-        156 => wire__crate__api__sources__SourceManager_check_updates_impl(
+        164 => wire__crate__api__sources__SourceManager_check_updates_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        157 => wire__crate__api__sources__SourceManager_discard_edit_impl(
+        165 => wire__crate__api__sources__SourceManager_discard_edit_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        158 => {
+        166 => {
             wire__crate__api__sources__SourceManager_install_impl(port, ptr, rust_vec_len, data_len)
         }
-        159 => wire__crate__api__sources__SourceManager_install_url_impl(
-            port,
-            ptr,
-            rust_vec_len,
-            data_len,
-        ),
-        160 => {
-            wire__crate__api__sources__SourceManager_load_impl(port, ptr, rust_vec_len, data_len)
-        }
-        161 => {
-            wire__crate__api__sources__SourceManager_open_impl(port, ptr, rust_vec_len, data_len)
-        }
-        162 => {
-            wire__crate__api__sources__SourceManager_read_impl(port, ptr, rust_vec_len, data_len)
-        }
-        164 => {
-            wire__crate__api__sources__SourceManager_remove_impl(port, ptr, rust_vec_len, data_len)
-        }
-        165 => {
-            wire__crate__api__sources__SourceManager_save_impl(port, ptr, rust_vec_len, data_len)
-        }
-        166 => wire__crate__api__sources__SourceManager_save_edit_impl(
+        167 => wire__crate__api__sources__SourceManager_install_url_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
         168 => {
+            wire__crate__api__sources__SourceManager_load_impl(port, ptr, rust_vec_len, data_len)
+        }
+        169 => {
+            wire__crate__api__sources__SourceManager_open_impl(port, ptr, rust_vec_len, data_len)
+        }
+        170 => {
+            wire__crate__api__sources__SourceManager_read_impl(port, ptr, rust_vec_len, data_len)
+        }
+        172 => {
+            wire__crate__api__sources__SourceManager_remove_impl(port, ptr, rust_vec_len, data_len)
+        }
+        173 => {
+            wire__crate__api__sources__SourceManager_save_impl(port, ptr, rust_vec_len, data_len)
+        }
+        174 => wire__crate__api__sources__SourceManager_save_edit_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        176 => {
             wire__crate__api__sources__SourceManager_update_impl(port, ptr, rust_vec_len, data_len)
         }
-        169 => wire__crate__api__backup__SyncController_apply_restore_impl(
+        177 => wire__crate__api__backup__SyncController_apply_restore_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        171 => wire__crate__api__backup__SyncController_next_snapshot_impl(
+        179 => wire__crate__api__backup__SyncController_next_snapshot_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        172 => {
+        180 => {
             wire__crate__api__backup__SyncController_open_impl(port, ptr, rust_vec_len, data_len)
         }
-        174 => {
+        182 => {
             wire__crate__api__backup__SyncController_submit_impl(port, ptr, rust_vec_len, data_len)
         }
-        175 => {
+        183 => {
             wire__crate__api__settings__apply_app_data_edits_impl(port, ptr, rust_vec_len, data_len)
         }
-        176 => wire__crate__api__settings__apply_implicit_data_edits_impl(
+        184 => wire__crate__api__settings__apply_implicit_data_edits_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        179 => wire__crate__api__archive__compress_folder_impl(port, ptr, rust_vec_len, data_len),
-        180 => wire__crate__api__script__compute_script_impl(port, ptr, rust_vec_len, data_len),
-        182 => wire__crate__api__script__create_source_file_impl(port, ptr, rust_vec_len, data_len),
-        184 => wire__crate__api__media__delete_favorite_image_cache_impl(
+        187 => wire__crate__api__archive__compress_folder_impl(port, ptr, rust_vec_len, data_len),
+        188 => wire__crate__api__script__compute_script_impl(port, ptr, rust_vec_len, data_len),
+        190 => wire__crate__api__script__create_source_file_impl(port, ptr, rust_vec_len, data_len),
+        192 => wire__crate__api__media__delete_favorite_image_cache_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        185 => wire__crate__api__media__delete_legacy_favorite_covers_impl(
+        193 => wire__crate__api__media__delete_legacy_favorite_covers_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        186 => wire__crate__api__backup__export_app_data_impl(port, ptr, rust_vec_len, data_len),
-        187 => wire__crate__api__media__export_book_impl(port, ptr, rust_vec_len, data_len),
-        188 => wire__crate__api__archive__extract_archive_impl(port, ptr, rust_vec_len, data_len),
-        192 => wire__crate__api__http__http_request_impl(port, ptr, rust_vec_len, data_len),
-        193 => {
+        194 => wire__crate__api__backup__export_app_data_impl(port, ptr, rust_vec_len, data_len),
+        195 => wire__crate__api__media__export_book_impl(port, ptr, rust_vec_len, data_len),
+        196 => wire__crate__api__archive__extract_archive_impl(port, ptr, rust_vec_len, data_len),
+        200 => wire__crate__api__http__http_request_impl(port, ptr, rust_vec_len, data_len),
+        201 => {
             wire__crate__api__archive__import_comic_archive_impl(port, ptr, rust_vec_len, data_len)
         }
-        194 => wire__crate__api__backup__import_pica_data_impl(port, ptr, rust_vec_len, data_len),
-        195 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        196 => wire__crate__api__local__initialize_storage_impl(port, ptr, rust_vec_len, data_len),
-        197 => {
+        202 => wire__crate__api__backup__import_pica_data_impl(port, ptr, rust_vec_len, data_len),
+        203 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        204 => wire__crate__api__local__initialize_storage_impl(port, ptr, rust_vec_len, data_len),
+        205 => {
             wire__crate__api__media__invalidate_view_image_impl(port, ptr, rust_vec_len, data_len)
         }
-        199 => wire__crate__api__local__list_comic_images_impl(port, ptr, rust_vec_len, data_len),
-        200 => wire__crate__api__settings__load_app_data_impl(port, ptr, rust_vec_len, data_len),
-        202 => wire__crate__api__media__modify_image_impl(port, ptr, rust_vec_len, data_len),
-        204 => {
+        207 => wire__crate__api__local__list_comic_images_impl(port, ptr, rust_vec_len, data_len),
+        208 => wire__crate__api__settings__load_app_data_impl(port, ptr, rust_vec_len, data_len),
+        210 => wire__crate__api__media__modify_image_impl(port, ptr, rust_vec_len, data_len),
+        212 => {
             wire__crate__api__archive__read_ehviewer_library_impl(port, ptr, rust_vec_len, data_len)
         }
-        205 => wire__crate__api__script__read_source_file_impl(port, ptr, rust_vec_len, data_len),
-        209 => wire__crate__api__script__source_files_impl(port, ptr, rust_vec_len, data_len),
-        210 => wire__crate__api__http__source_http_request_impl(port, ptr, rust_vec_len, data_len),
+        213 => wire__crate__api__script__read_source_file_impl(port, ptr, rust_vec_len, data_len),
+        217 => wire__crate__api__script__source_files_impl(port, ptr, rust_vec_len, data_len),
+        218 => wire__crate__api__http__source_http_request_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -12672,103 +13122,119 @@ fn pde_ffi_dispatcher_sync_impl(
         105 => wire__crate__api__http__HttpUpload_new_impl(ptr, rust_vec_len, data_len),
         107 => wire__crate__api__media__ImageTransfer_cancel_impl(ptr, rust_vec_len, data_len),
         112 => wire__crate__api__local__LocalOperation_cancel_impl(ptr, rust_vec_len, data_len),
-        115 => wire__crate__api__local__LocalStore_close_impl(ptr, rust_vec_len, data_len),
-        116 => wire__crate__api__local__LocalStore_count_impl(ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__local__LocalStore_delete_impl(ptr, rust_vec_len, data_len),
+        115 => wire__crate__api__local__LocalStore_categories_impl(ptr, rust_vec_len, data_len),
+        116 => wire__crate__api__local__LocalStore_close_impl(ptr, rust_vec_len, data_len),
+        117 => wire__crate__api__local__LocalStore_count_impl(ptr, rust_vec_len, data_len),
         118 => {
+            wire__crate__api__local__LocalStore_create_category_impl(ptr, rust_vec_len, data_len)
+        }
+        119 => wire__crate__api__local__LocalStore_delete_impl(ptr, rust_vec_len, data_len),
+        120 => {
+            wire__crate__api__local__LocalStore_delete_category_impl(ptr, rust_vec_len, data_len)
+        }
+        121 => {
             wire__crate__api__local__LocalStore_delete_chapters_impl(ptr, rust_vec_len, data_len)
         }
-        119 => wire__crate__api__local__LocalStore_downloaded_impl(ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__local__LocalStore_find_impl(ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__local__LocalStore_find_name_impl(ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__local__LocalStore_list_impl(ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__local__LocalStore_next_id_impl(ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__local__LocalStore_reading_start_impl(ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__local__LocalStore_save_impl(ptr, rust_vec_len, data_len),
-        127 => wire__crate__api__read_later__ReadLaterStore_add_impl(ptr, rust_vec_len, data_len),
-        128 => wire__crate__api__read_later__ReadLaterStore_clear_impl(ptr, rust_vec_len, data_len),
-        129 => wire__crate__api__read_later__ReadLaterStore_close_impl(ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__local__LocalStore_downloaded_impl(ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__local__LocalStore_find_impl(ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__local__LocalStore_find_name_impl(ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__local__LocalStore_list_impl(ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__local__LocalStore_list_category_impl(ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__local__LocalStore_move_comics_impl(ptr, rust_vec_len, data_len),
+        128 => wire__crate__api__local__LocalStore_next_id_impl(ptr, rust_vec_len, data_len),
         130 => {
+            wire__crate__api__local__LocalStore_order_categories_impl(ptr, rust_vec_len, data_len)
+        }
+        131 => wire__crate__api__local__LocalStore_order_comics_impl(ptr, rust_vec_len, data_len),
+        132 => wire__crate__api__local__LocalStore_reading_start_impl(ptr, rust_vec_len, data_len),
+        133 => {
+            wire__crate__api__local__LocalStore_rename_category_impl(ptr, rust_vec_len, data_len)
+        }
+        134 => wire__crate__api__local__LocalStore_save_impl(ptr, rust_vec_len, data_len),
+        135 => wire__crate__api__read_later__ReadLaterStore_add_impl(ptr, rust_vec_len, data_len),
+        136 => wire__crate__api__read_later__ReadLaterStore_clear_impl(ptr, rust_vec_len, data_len),
+        137 => wire__crate__api__read_later__ReadLaterStore_close_impl(ptr, rust_vec_len, data_len),
+        138 => {
             wire__crate__api__read_later__ReadLaterStore_contains_impl(ptr, rust_vec_len, data_len)
         }
-        131 => wire__crate__api__read_later__ReadLaterStore_list_impl(ptr, rust_vec_len, data_len),
-        133 => {
+        139 => wire__crate__api__read_later__ReadLaterStore_list_impl(ptr, rust_vec_len, data_len),
+        141 => {
             wire__crate__api__read_later__ReadLaterStore_remove_impl(ptr, rust_vec_len, data_len)
         }
-        134 => wire__crate__api__reading_statistics__ReadingStatisticsStore_clear_impl(
+        142 => wire__crate__api__reading_statistics__ReadingStatisticsStore_clear_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        135 => wire__crate__api__reading_statistics__ReadingStatisticsStore_close_impl(
+        143 => wire__crate__api__reading_statistics__ReadingStatisticsStore_close_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        136 => wire__crate__api__reading_statistics__ReadingStatisticsStore_comics_impl(
+        144 => wire__crate__api__reading_statistics__ReadingStatisticsStore_comics_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        137 => wire__crate__api__reading_statistics__ReadingStatisticsStore_delete_comic_impl(
+        145 => wire__crate__api__reading_statistics__ReadingStatisticsStore_delete_comic_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        139 => wire__crate__api__reading_statistics__ReadingStatisticsStore_record_impl(
+        147 => wire__crate__api__reading_statistics__ReadingStatisticsStore_record_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        140 => wire__crate__api__reading_statistics__ReadingStatisticsStore_summary_impl(
+        148 => wire__crate__api__reading_statistics__ReadingStatisticsStore_summary_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        142 => wire__crate__api__script__ScriptRuntime_close_impl(ptr, rust_vec_len, data_len),
-        144 => wire__crate__api__script__ScriptRuntime_edit_source_setting_impl(
+        150 => wire__crate__api__script__ScriptRuntime_close_impl(ptr, rust_vec_len, data_len),
+        152 => wire__crate__api__script__ScriptRuntime_edit_source_setting_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        145 => wire__crate__api__script__ScriptRuntime_evaluate_impl(ptr, rust_vec_len, data_len),
-        147 => wire__crate__api__script__ScriptRuntime_invoke_impl(ptr, rust_vec_len, data_len),
-        151 => wire__crate__api__script__ScriptRuntime_release_impl(ptr, rust_vec_len, data_len),
-        152 => {
+        153 => wire__crate__api__script__ScriptRuntime_evaluate_impl(ptr, rust_vec_len, data_len),
+        155 => wire__crate__api__script__ScriptRuntime_invoke_impl(ptr, rust_vec_len, data_len),
+        159 => wire__crate__api__script__ScriptRuntime_release_impl(ptr, rust_vec_len, data_len),
+        160 => {
             wire__crate__api__script__ScriptRuntime_resolve_event_impl(ptr, rust_vec_len, data_len)
         }
-        153 => wire__crate__api__script__ScriptRuntime_retain_impl(ptr, rust_vec_len, data_len),
-        163 => wire__crate__api__sources__SourceManager_reconcile_pages_impl(
+        161 => wire__crate__api__script__ScriptRuntime_retain_impl(ptr, rust_vec_len, data_len),
+        171 => wire__crate__api__sources__SourceManager_reconcile_pages_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        167 => wire__crate__api__sources__SourceManager_snapshot_impl(ptr, rust_vec_len, data_len),
-        170 => wire__crate__api__backup__SyncController_finish_restore_impl(
+        175 => wire__crate__api__sources__SourceManager_snapshot_impl(ptr, rust_vec_len, data_len),
+        178 => wire__crate__api__backup__SyncController_finish_restore_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        173 => wire__crate__api__backup__SyncController_snapshot_impl(ptr, rust_vec_len, data_len),
-        177 => wire__crate__api__local__chapter_directory_name_impl(ptr, rust_vec_len, data_len),
-        178 => wire__crate__api__http__clear_http_cache_impl(ptr, rust_vec_len, data_len),
-        181 => wire__crate__api__http__configure_source_http_impl(ptr, rust_vec_len, data_len),
-        183 => wire__crate__api__settings__default_settings_json_impl(ptr, rust_vec_len, data_len),
-        189 => wire__crate__api__follow_updates__find_update_time_impl(ptr, rust_vec_len, data_len),
-        190 => wire__crate__api__text__has_chinese_simplified_impl(ptr, rust_vec_len, data_len),
-        191 => wire__crate__api__text__has_chinese_traditional_impl(ptr, rust_vec_len, data_len),
-        198 => {
+        181 => wire__crate__api__backup__SyncController_snapshot_impl(ptr, rust_vec_len, data_len),
+        185 => wire__crate__api__local__chapter_directory_name_impl(ptr, rust_vec_len, data_len),
+        186 => wire__crate__api__http__clear_http_cache_impl(ptr, rust_vec_len, data_len),
+        189 => wire__crate__api__http__configure_source_http_impl(ptr, rust_vec_len, data_len),
+        191 => wire__crate__api__settings__default_settings_json_impl(ptr, rust_vec_len, data_len),
+        197 => wire__crate__api__follow_updates__find_update_time_impl(ptr, rust_vec_len, data_len),
+        198 => wire__crate__api__text__has_chinese_simplified_impl(ptr, rust_vec_len, data_len),
+        199 => wire__crate__api__text__has_chinese_traditional_impl(ptr, rust_vec_len, data_len),
+        206 => {
             wire__crate__api__http__is_cloudflare_challenge_page_impl(ptr, rust_vec_len, data_len)
         }
-        201 => wire__crate__api__script__load_source_data_impl(ptr, rust_vec_len, data_len),
-        203 => wire__crate__api__settings__preview_app_data_edits_impl(ptr, rust_vec_len, data_len),
-        206 => wire__crate__api__settings__reader_setting_impl(ptr, rust_vec_len, data_len),
-        207 => wire__crate__api__text__simplified_to_traditional_impl(ptr, rust_vec_len, data_len),
-        208 => wire__crate__api__local__sort_comic_images_impl(ptr, rust_vec_len, data_len),
-        211 => wire__crate__api__tags__tag_suggestions_impl(ptr, rust_vec_len, data_len),
-        212 => wire__crate__api__text__traditional_to_simplified_impl(ptr, rust_vec_len, data_len),
-        213 => wire__crate__api__tags__translate_tag_impl(ptr, rust_vec_len, data_len),
-        214 => wire__crate__api__script__update_source_data_impl(ptr, rust_vec_len, data_len),
+        209 => wire__crate__api__script__load_source_data_impl(ptr, rust_vec_len, data_len),
+        211 => wire__crate__api__settings__preview_app_data_edits_impl(ptr, rust_vec_len, data_len),
+        214 => wire__crate__api__settings__reader_setting_impl(ptr, rust_vec_len, data_len),
+        215 => wire__crate__api__text__simplified_to_traditional_impl(ptr, rust_vec_len, data_len),
+        216 => wire__crate__api__local__sort_comic_images_impl(ptr, rust_vec_len, data_len),
+        219 => wire__crate__api__tags__tag_suggestions_impl(ptr, rust_vec_len, data_len),
+        220 => wire__crate__api__text__traditional_to_simplified_impl(ptr, rust_vec_len, data_len),
+        221 => wire__crate__api__tags__translate_tag_impl(ptr, rust_vec_len, data_len),
+        222 => wire__crate__api__script__update_source_data_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -13264,6 +13730,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::media::ImageProgress>
     for crate::api::media::ImageProgress
 {
     fn into_into_dart(self) -> crate::api::media::ImageProgress {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::local::LocalCategory {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.id.into_into_dart().into_dart(),
+            self.name.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::local::LocalCategory
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::local::LocalCategory>
+    for crate::api::local::LocalCategory
+{
+    fn into_into_dart(self) -> crate::api::local::LocalCategory {
         self
     }
 }
@@ -13923,6 +14410,16 @@ impl SseEncode for crate::api::media::ImageProgress {
     }
 }
 
+impl SseEncode for Vec<i64> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <i64>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<String> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -13959,6 +14456,16 @@ impl SseEncode for Vec<crate::api::http::HttpHeader> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <crate::api::http::HttpHeader>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::local::LocalCategory> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::local::LocalCategory>::sse_encode(item, serializer);
         }
     }
 }
@@ -14040,6 +14547,14 @@ impl SseEncode for Vec<crate::api::tags::TagSuggestion> {
         for item in self {
             <crate::api::tags::TagSuggestion>::sse_encode(item, serializer);
         }
+    }
+}
+
+impl SseEncode for crate::api::local::LocalCategory {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.id, serializer);
+        <String>::sse_encode(self.name, serializer);
     }
 }
 

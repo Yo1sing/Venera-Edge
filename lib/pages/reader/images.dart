@@ -2,12 +2,18 @@ part of 'reader.dart';
 
 Future<List<String>> _loadChapterImages(_ReaderState reader, int chapter) async {
   final chapters = reader.widget.chapters;
+  final chapterId = chapters?.ids.elementAtOrNull(chapter - 1);
+  if (reader.offlineChapters != null) {
+    if (!reader._validateChapter(chapter)) {
+      throw StateError('No downloaded chapters'.tl);
+    }
+    return LocalManager().getImages(reader.cid, reader.type, chapterId ?? chapter);
+  }
   if (reader.type == ComicType.local ||
       LocalManager().isDownloaded(reader.cid, reader.type, chapter, chapters)) {
     return LocalManager().getImages(reader.cid, reader.type, chapter);
   }
 
-  final chapterId = chapters?.ids.elementAtOrNull(chapter - 1);
   final result = await reader.type.comicSource!.loadComicPages!(
     reader.cid,
     chapterId,
@@ -146,27 +152,7 @@ class _GalleryModeState extends State<_GalleryMode>
 
   late _ReaderState reader;
 
-  bool get showChapterCommentsAtEnd {
-    if (reader.mode != ReaderMode.galleryLeftToRight &&
-        reader.mode != ReaderMode.galleryRightToLeft) {
-      return false;
-    }
-    if (reader.widget.chapters == null) return false;
-    var source = ComicSource.find(reader.type.sourceKey);
-    if (source?.chapterCommentsLoader == null) return false;
-    return appdata.settings.getReaderSetting(
-              reader.cid,
-              reader.type.sourceKey,
-              'showChapterComments',
-            ) ==
-            true &&
-        appdata.settings.getReaderSetting(
-              reader.cid,
-              reader.type.sourceKey,
-              'showChapterCommentsAtEnd',
-            ) ==
-            true;
-  }
+  bool get showChapterCommentsAtEnd => reader._shouldShowChapterCommentsAtEnd;
 
   int get totalImagePages {
     return !reader.showSingleImageOnFirstPage()

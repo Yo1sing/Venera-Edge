@@ -57,12 +57,75 @@ pub struct LocalStore {
     inner: Mutex<Option<crate::local::LocalLibrary>>,
 }
 
+pub struct LocalCategory {
+    pub id: i64,
+    pub name: String,
+}
+
 pub struct ReadingStart {
     pub chapter: u32,
     pub group: Option<u32>,
 }
 
 impl LocalStore {
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn categories(&self) -> Result<Vec<LocalCategory>> {
+        self.with(|db| db.categories())
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn create_category(&self, name: String) -> Result<()> {
+        self.with(|db| db.create_category(&name))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn rename_category(&self, id: i64, name: String) -> Result<()> {
+        self.with(|db| db.rename_category(id, &name))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn delete_category(&self, id: i64) -> Result<()> {
+        self.with(|db| db.delete_category(id))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn order_categories(&self, ids: Vec<i64>) -> Result<()> {
+        self.with(|db| db.order_categories(&ids))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn move_comics(
+        &self,
+        keys: Vec<crate::api::history::ComicKey>,
+        folder: Option<i64>,
+    ) -> Result<()> {
+        self.with(|db| db.move_comics(&keys, folder))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn order_comics(&self, keys: Vec<crate::api::history::ComicKey>) -> Result<()> {
+        self.with(|db| db.order_comics(&keys))
+    }
+
+    #[flutter_rust_bridge::frb(sync)]
+    pub fn list_category(
+        &self,
+        sort: String,
+        keyword: Option<String>,
+        folder: Option<i64>,
+        uncategorized: bool,
+    ) -> Result<String> {
+        self.with(|db| {
+            Ok(serde_json::to_string(&db.list_filtered(
+                &sort,
+                keyword.as_deref(),
+                None,
+                folder,
+                uncategorized,
+            )?)?)
+        })
+    }
+
     #[flutter_rust_bridge::frb(sync)]
     pub fn reading_start(&self, id: String, comic_type: i32) -> Result<Option<ReadingStart>> {
         self.with(|db| {
@@ -194,7 +257,12 @@ pub fn sort_comic_images(mut paths: Vec<String>) -> Vec<String> {
     fn name(path: &str) -> &str {
         path.rsplit(['/', '\\']).next().unwrap_or(path)
     }
-    paths.retain(|p| !name(p).starts_with('.') && !name(p).starts_with("cover."));
+    paths.retain(|path| {
+        let file = name(path);
+        crate::local_operations::is_image(file)
+            && !file.starts_with('.')
+            && !file.to_ascii_lowercase().starts_with("cover.")
+    });
     paths.sort_by(|a, b| {
         let a = name(a);
         let b = name(b);

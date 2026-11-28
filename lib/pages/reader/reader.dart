@@ -76,6 +76,7 @@ class Reader extends StatefulWidget {
     required this.cid,
     required this.name,
     required this.chapters,
+    this.offlineChapters,
     required this.history,
     this.initialPage,
     this.initialChapter,
@@ -95,6 +96,9 @@ class Reader extends StatefulWidget {
   final String name;
 
   final ComicChapters? chapters;
+
+  /// Original, one-based chapter numbers available in an offline reading session.
+  final Set<int>? offlineChapters;
 
   /// Starts from 1, invalid values equal to 1
   final int? initialPage;
@@ -170,7 +174,7 @@ class _ReaderState extends State<Reader>
         mode != ReaderMode.galleryRightToLeft) {
       return false;
     }
-    if (widget.chapters == null) return false;
+    if (widget.chapters == null || widget.offlineChapters != null) return false;
     var source = ComicSource.find(type.sourceKey);
     if (source?.chapterCommentsLoader == null) return false;
     return appdata.settings.getReaderSetting(
@@ -189,6 +193,9 @@ class _ReaderState extends State<Reader>
 
   @override
   ComicType get type => widget.type;
+
+  @override
+  Set<int>? get offlineChapters => widget.offlineChapters;
 
   @override
   String get cid => widget.cid;
@@ -403,6 +410,7 @@ class _ReaderState extends State<Reader>
       } else {
         history!.readEpisode.add(chapter.toString());
         history!.ep = chapter;
+        history!.group = null;
       }
       history!.time = DateTime.now();
       _updateHistoryTimer?.cancel();
@@ -420,10 +428,10 @@ class _ReaderState extends State<Reader>
       adjacentChapterInGroup(chapter, forward: true) == null;
 
   int? adjacentChapterInGroup(int from, {required bool forward}) {
-    final target = forward ? from + 1 : from - 1;
+    final target = adjacentChapter(from, forward: forward);
     final chapters = widget.chapters;
-    if (chapters == null || target < 1) return null;
-    if (!chapters.isGrouped) return target <= chapters.length ? target : null;
+    if (chapters == null || target == null) return null;
+    if (!chapters.isGrouped) return target;
 
     var start = 1;
     for (final group in chapters.groups) {
@@ -722,19 +730,34 @@ abstract mixin class _ReaderLocation {
 
   bool get isPageAnimating => _animationCount > 0;
 
+  Set<int>? get offlineChapters;
+
   bool _validateChapter(int chapter) {
-    return chapter >= 1 && chapter <= maxChapter;
+    return chapter >= 1 &&
+        chapter <= maxChapter &&
+        (offlineChapters?.contains(chapter) ?? true);
+  }
+
+  int? adjacentChapter(int from, {required bool forward}) {
+    final step = forward ? 1 : -1;
+    final last = maxChapter;
+    for (var next = from + step; next >= 1 && next <= last; next += step) {
+      if (offlineChapters?.contains(next) ?? true) return next;
+    }
+    return null;
   }
 
   /// Returns true if the chapter is changed
   bool toNextChapter() {
-    return toChapter(chapter + 1);
+    final next = adjacentChapter(chapter, forward: true);
+    return next != null && toChapter(next);
   }
 
   /// Returns true if the chapter is changed
   /// If [toLastPage] is true, the page will be set to the last page of the previous chapter.
   bool toPrevChapter({bool toLastPage = false}) {
-    return toChapter(chapter - 1, toLastPage: toLastPage);
+    final previous = adjacentChapter(chapter, forward: false);
+    return previous != null && toChapter(previous, toLastPage: toLastPage);
   }
 
   bool toChapter(int c, {bool toLastPage = false}) {

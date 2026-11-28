@@ -681,16 +681,25 @@ void main() {
     'comic queue pauses, restores legacy checkpoints and completes in Rust',
     () async {
       final directory = await Directory.systemTemp.createTemp('venera_queue_');
+      addTearDown(() => directory.delete(recursive: true));
       final runtime = await scripts.ScriptRuntime.open(
         optionsJson: runtimeOptions(directory.path),
       );
-      final bytes = await File('assets/app_icon.png').readAsBytes();
+      addTearDown(() {
+        runtime.close();
+        runtime.dispose();
+      });
+      final bytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+      );
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
       final subscription = server.listen((request) async {
         await Future<void>.delayed(const Duration(milliseconds: 150));
         request.response.add(bytes);
         await request.response.close();
       });
+      addTearDown(subscription.cancel);
       final url = 'http://127.0.0.1:${server.port}';
       await runtime.parseSource(
         code:
@@ -725,70 +734,64 @@ void main() {
         optionsJson: options,
         sourceTypesJson: '{"fixture":42}',
       );
-      try {
-        expect((jsonDecode(queue.snapshot()) as List).single['comicType'], 42);
-        await queue.command(key: 'fixture@legacy', action: 'resume');
-        await queue.command(key: 'fixture@legacy', action: 'pause');
-        expect(
-          (jsonDecode(queue.snapshot()) as List).single['_running'],
-          false,
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 250));
-        expect((jsonDecode(queue.snapshot()) as List).length, 1);
-        await queue.command(key: 'fixture@legacy', action: 'resume');
-        await (() async {
-          while (true) {
-            final rows = jsonDecode(queue.snapshot()) as List;
-            if (rows.isEmpty) break;
-            if (rows.single['_error'] == true) fail(rows.single['message']);
-            await Future<void>.delayed(const Duration(milliseconds: 30));
-          }
-        })().timeout(const Duration(seconds: 20));
-        final store = await local.LocalStore.open(
-          path: '${directory.path}/local.db',
-        );
-        final record = jsonDecode(store.find(id: 'legacy', comicType: 42)!);
-        expect(
-          jsonDecode(
-            runtime.evaluate(
-              source: 'ComicSource.sources.fixture.infoAttempts',
-            ),
-          )[1],
-          2,
-        );
-        expect(
-          jsonDecode(
-            runtime.evaluate(
-              source: 'ComicSource.sources.fixture.pageAttempts',
-            ),
-          )[1],
-          2,
-        );
-        expect(record['downloaded_chapters'], ['a']);
-        expect(
-          await Directory(
-            '${directory.path}/local/${record['directory']}/a',
-          ).list().length,
-          2,
-        );
-        expect(
-          jsonDecode(
-            await File(
-              '${directory.path}/downloading_tasks.json',
-            ).readAsString(),
-          ),
-          isEmpty,
-        );
+      addTearDown(() async {
+        try {
+          await queue.command(key: 'fixture@legacy', action: 'cancel');
+        } finally {
+          queue.dispose();
+        }
+      });
+      expect((jsonDecode(queue.snapshot()) as List).single['comicType'], 42);
+      await queue.command(key: 'fixture@legacy', action: 'resume');
+      await queue.command(key: 'fixture@legacy', action: 'pause');
+      expect((jsonDecode(queue.snapshot()) as List).single['_running'], false);
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      expect((jsonDecode(queue.snapshot()) as List).length, 1);
+      await queue.command(key: 'fixture@legacy', action: 'resume');
+      final elapsed = Stopwatch()..start();
+      while (true) {
+        final rows = jsonDecode(queue.snapshot()) as List;
+        if (rows.isEmpty) break;
+        if (rows.single['_error'] == true) fail(rows.single['message']);
+        if (elapsed.elapsed > const Duration(seconds: 20)) {
+          fail('Download timed out: ${rows.single}');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+      final store = await local.LocalStore.open(
+        path: '${directory.path}/local.db',
+      );
+      addTearDown(() {
         store.close();
         store.dispose();
-      } finally {
-        queue.dispose();
-        runtime.close();
-        runtime.dispose();
-        await subscription.cancel();
-        await server.close(force: true);
-        await directory.delete(recursive: true);
+      });
+      final record = jsonDecode(store.find(id: 'legacy', comicType: 42)!);
+      expect(
+        jsonDecode(
+          runtime.evaluate(source: 'ComicSource.sources.fixture.infoAttempts'),
+        )[1],
+        2,
+      );
+      expect(
+        jsonDecode(
+          runtime.evaluate(source: 'ComicSource.sources.fixture.pageAttempts'),
+        )[1],
+        2,
+      );
+      expect(record['downloaded_chapters'], ['a']);
+      final chapter = Directory(
+        '${directory.path}/local/${record['directory']}/a',
+      );
+      expect(await chapter.list().length, 2);
+      for (var page = 0; page < 2; page++) {
+        expect(await File('${chapter.path}/$page.png').readAsBytes(), bytes);
       }
+      expect(
+        jsonDecode(
+          await File('${directory.path}/downloading_tasks.json').readAsString(),
+        ),
+        isEmpty,
+      );
     },
   );
 

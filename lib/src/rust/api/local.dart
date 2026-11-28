@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'history.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'script.dart';
 
@@ -54,11 +55,17 @@ abstract class LocalOperation implements RustOpaqueInterface {
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<LocalStore>>
 abstract class LocalStore implements RustOpaqueInterface {
+  List<LocalCategory> categories();
+
   void close();
 
   int count();
 
+  void createCategory({required String name});
+
   void delete({required String keysJson});
+
+  void deleteCategory({required int id});
 
   void deleteChapters({
     required String id,
@@ -79,14 +86,47 @@ abstract class LocalStore implements RustOpaqueInterface {
 
   String list({required String sort, String? keyword, int? limit});
 
+  String listCategory({
+    required String sort,
+    String? keyword,
+    int? folder,
+    required bool uncategorized,
+  });
+
+  void moveComics({required List<ComicKey> keys, int? folder});
+
   String nextId({required int comicType});
 
   static Future<LocalStore> open({required String path}) =>
       RustLib.instance.api.crateApiLocalLocalStoreOpen(path: path);
 
+  void orderCategories({required List<int> ids});
+
+  void orderComics({required List<ComicKey> keys});
+
   ReadingStart? readingStart({required String id, required int comicType});
 
+  void renameCategory({required int id, required String name});
+
   void save({required String comicJson});
+}
+
+class LocalCategory {
+  final int id;
+  final String name;
+
+  const LocalCategory({required this.id, required this.name});
+
+  @override
+  int get hashCode => id.hashCode ^ name.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is LocalCategory &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name;
 }
 
 class ReadingStart {

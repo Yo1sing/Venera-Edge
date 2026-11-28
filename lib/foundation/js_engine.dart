@@ -166,6 +166,18 @@ class JsEngine with JsUiApi, Init {
             throw StateError('Expected SAF file operation');
           }
           switch (data['operation']) {
+            case 'listForRefresh':
+              result = await const MethodChannel('venera/local_library')
+                  .invokeMethod<List<dynamic>>('listDirectory', {
+                    'path': path,
+                    'documentId': to,
+                  });
+            case 'isDirectoryForRefresh':
+              result = await const MethodChannel('venera/local_library')
+                  .invokeMethod<bool>('isDirectory', {
+                    'path': path,
+                    'documentId': to,
+                  });
             case 'list':
               result = await Directory(path)
                   .list()
@@ -191,6 +203,12 @@ class JsEngine with JsUiApi, Init {
               await File(path).create();
             case 'read':
               result = await File(path).readAsBytes();
+            case 'readMetadata':
+              result = await const MethodChannel('venera/local_library')
+                  .invokeMethod<Uint8List>('readMetadata', {
+                    'path': path,
+                    'documentId': to,
+                  });
             case 'removeFile':
               await File(path).delete();
               if (await File(path).exists()) {

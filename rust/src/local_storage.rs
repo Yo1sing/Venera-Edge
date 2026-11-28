@@ -79,6 +79,20 @@ fn read_optional(path: &Path) -> Result<Option<String>> {
     }
 }
 
+/// Startup can select a writable fallback while a removable library is offline.
+/// Relative comic directories still belong to the previously selected root.
+pub(crate) fn check_refresh_root(data: &str, active: &str) -> Result<()> {
+    if let Some(saved) = read_optional(&pointer(data))? {
+        let a = normalized(active);
+        let b = normalized(&saved);
+        ensure!(
+            a == b || (cfg!(windows) && !saf(active) && a.eq_ignore_ascii_case(&b)),
+            "Selected library directory unavailable: {saved}"
+        );
+    }
+    Ok(())
+}
+
 pub(crate) async fn initialize(
     engine: Arc<Engine>,
     data: &str,

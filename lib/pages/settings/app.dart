@@ -58,6 +58,11 @@ class _AppSettingsState extends State<AppSettings> {
             setState(() {});
           },
         ).toSliver(),
+        _CallbackSetting(
+          title: 'Refresh local library'.tl,
+          actionTitle: 'Refresh'.tl,
+          callback: LocalManager().refreshLibrary,
+        ).toSliver(),
         ListTile(
           title: Text("Cache Size".tl),
           subtitle: Text(bytesToReadableString(CacheManager().currentSize)),

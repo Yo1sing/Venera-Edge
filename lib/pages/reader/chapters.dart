@@ -13,13 +13,18 @@ class _ChaptersViewState extends State<_ChaptersView> {
   bool desc = false;
 
   late final ScrollController _scrollController;
+  late final List<int> numbers;
 
   var downloaded = <String>[];
 
   @override
   void initState() {
     super.initState();
-    int epIndex = widget.reader.chapter - 2;
+    numbers = [
+      for (var i = 1; i <= widget.reader.maxChapter; i++)
+        if (widget.reader._validateChapter(i)) i,
+    ];
+    final epIndex = numbers.indexOf(widget.reader.chapter) - 1;
     _scrollController = ScrollController(
       initialScrollOffset: (epIndex * 48.0 + 52).clamp(0, double.infinity),
     );
@@ -27,6 +32,12 @@ class _ChaptersViewState extends State<_ChaptersView> {
     if (local != null) {
       downloaded = local.downloadedChapters;
     }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   @override
@@ -59,25 +70,24 @@ class _ChaptersViewState extends State<_ChaptersView> {
             ],
           ),
           SliverList(
-            delegate: SliverChildBuilderDelegate(
-              (context, index) {
-                if (desc) {
-                  index = chapters.length - 1 - index;
-                }
-                var chapter = chapters.titles.elementAt(index);
-                return _ChapterListTile(
-                  onTap: () {
-                    widget.reader.toChapter(index + 1);
-                    Navigator.of(context).pop();
-                  },
-                  title: chapter,
-                  isActive: current == index,
-                  isDownloaded:
-                      downloaded.contains(chapters.ids.elementAt(index)),
-                );
-              },
-              childCount: chapters.length,
-            ),
+            delegate: SliverChildBuilderDelegate((context, index) {
+              if (desc) {
+                index = numbers.length - 1 - index;
+              }
+              index = numbers[index] - 1;
+              var chapter = chapters.titles.elementAt(index);
+              return _ChapterListTile(
+                onTap: () {
+                  widget.reader.toChapter(index + 1);
+                  Navigator.of(context).pop();
+                },
+                title: chapter,
+                isActive: current == index,
+                isDownloaded: downloaded.contains(
+                  chapters.ids.elementAt(index),
+                ),
+              );
+            }, childCount: numbers.length),
           ),
         ],
       ),
@@ -103,28 +113,37 @@ class _GroupedChaptersViewState extends State<_GroupedChaptersView>
   late final ScrollController _scrollController;
 
   late final String initialGroupName;
+  final groupNumbers = <String, List<int>>{};
+  late final titles = chapters.titles.toList();
+  late final ids = chapters.ids.toList();
 
   var downloaded = <String>[];
 
   @override
   void initState() {
     super.initState();
-    int index = 0;
-    int epIndex = widget.reader.chapter - 1;
-    while (epIndex >= 0) {
-      epIndex -= chapters.getGroupByIndex(index).length;
-      index++;
+    var number = 0;
+    for (final group in chapters.groups) {
+      final numbers = <int>[];
+      for (var i = 0; i < chapters.getGroup(group).length; i++) {
+        number++;
+        if (widget.reader._validateChapter(number)) numbers.add(number);
+      }
+      if (numbers.isNotEmpty || widget.reader.offlineChapters == null) {
+        groupNumbers[group] = numbers;
+      }
     }
+    initialGroupName = groupNumbers.entries
+        .firstWhere((entry) => entry.value.contains(widget.reader.chapter))
+        .key;
     tabController = TabController(
-      length: chapters.groups.length,
+      length: groupNumbers.length,
       vsync: this,
-      initialIndex: index - 1,
+      initialIndex: groupNumbers.keys.toList().indexOf(initialGroupName),
     );
-    initialGroupName = chapters.groups.elementAt(index - 1);
-    var epIndexAtGroup = widget.reader.chapter - 1;
-    for (var i = 0; i < index - 1; i++) {
-      epIndexAtGroup -= chapters.getGroupByIndex(i).length;
-    }
+    final epIndexAtGroup = groupNumbers[initialGroupName]!.indexOf(
+      widget.reader.chapter,
+    );
     _scrollController = ScrollController(
       initialScrollOffset: (epIndexAtGroup * 48.0).clamp(0, double.infinity),
     );
@@ -135,18 +154,25 @@ class _GroupedChaptersViewState extends State<_GroupedChaptersView>
   }
 
   @override
+  void dispose() {
+    tabController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Column(
       children: [
         Appbar(title: Text("Chapters".tl)),
         AppTabBar(
           controller: tabController,
-          tabs: chapters.groups.map((e) => Tab(text: e)).toList(),
+          tabs: groupNumbers.keys.map((e) => Tab(text: e)).toList(),
         ),
         Expanded(
           child: TabViewBody(
             controller: tabController,
-            children: chapters.groups.map(buildGroup).toList(),
+            children: groupNumbers.keys.map(buildGroup).toList(),
           ),
         ),
       ],
@@ -154,34 +180,23 @@ class _GroupedChaptersViewState extends State<_GroupedChaptersView>
   }
 
   Widget buildGroup(String groupName) {
-    var group = chapters.getGroup(groupName);
+    final numbers = groupNumbers[groupName]!;
     return SmoothCustomScrollView(
       controller: initialGroupName == groupName ? _scrollController : null,
       slivers: [
         SliverList(
-          delegate: SliverChildBuilderDelegate(
-            (context, index) {
-              var name = group.values.elementAt(index);
-              var i = 0;
-              for (var g in chapters.groups) {
-                if (g == groupName) {
-                  break;
-                }
-                i += chapters.getGroup(g).length;
-              }
-              i += index + 1;
-              return _ChapterListTile(
-                onTap: () {
-                  widget.reader.toChapter(i);
-                  context.pop();
-                },
-                title: name,
-                isActive: widget.reader.chapter == i,
-                isDownloaded: downloaded.contains(group.keys.elementAt(index)),
-              );
-            },
-            childCount: group.length,
-          ),
+          delegate: SliverChildBuilderDelegate((context, index) {
+            final i = numbers[index];
+            return _ChapterListTile(
+              onTap: () {
+                widget.reader.toChapter(i);
+                context.pop();
+              },
+              title: titles[i - 1],
+              isActive: widget.reader.chapter == i,
+              isDownloaded: downloaded.contains(ids[i - 1]),
+            );
+          }, childCount: numbers.length),
         ),
       ],
     );
@@ -214,8 +229,9 @@ class _ChapterListTile extends StatelessWidget {
         decoration: BoxDecoration(
           border: Border(
             left: BorderSide(
-              color:
-                  isActive ? context.colorScheme.primary : Colors.transparent,
+              color: isActive
+                  ? context.colorScheme.primary
+                  : Colors.transparent,
               width: 4,
             ),
           ),

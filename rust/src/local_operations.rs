@@ -14,6 +14,9 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+#[path = "local_refresh.rs"]
+mod refresh;
+
 #[derive(Clone, Deserialize)]
 pub struct Options {
     pub data_path: String,
@@ -27,6 +30,8 @@ pub struct Options {
 
 #[derive(Default, Serialize)]
 struct Outcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refresh: Option<refresh::Summary>,
     images: Vec<String>,
     export_path: Option<String>,
     imported: Vec<LocalComic>,
@@ -77,6 +82,7 @@ impl Operation {
                     let files = Files {
                         engine,
                         cancel: worker.cancel.clone(),
+                        document_ids: Default::default(),
                     };
                     let result = worker.run(&files, &options, request, &mut outcome).await;
                     if let Err(error) = result {
@@ -88,7 +94,7 @@ impl Operation {
                             outcome.errors.push(json!({"error":format!("{error:#}")}));
                         }
                     }
-                    outcome.cancelled = worker.cancel.is_cancelled();
+                    outcome.cancelled = worker.cancel.is_cancelled() && outcome.refresh.is_none();
                     let _ = worker
                         .sender
                         .send(json!({"kind":"result","result":outcome}).to_string())
@@ -226,6 +232,10 @@ impl Worker {
             .as_str()
             .context("Missing local operation mode")?;
         if mode == "recover" {
+            return Ok(());
+        }
+        if mode == "refresh" {
+            outcome.refresh = Some(refresh::run(self, files, &db).await?);
             return Ok(());
         }
         if mode == "export" {
@@ -384,6 +394,10 @@ pub(crate) fn comic_lock(options: &Options, id: &str, comic_type: i32) -> String
     format!("local-comic:{}:{comic_type}:{id}", options.data_path)
 }
 
+pub(crate) async fn refresh_lock(data_path: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    crate::http_policy::serial(&format!("local-refresh:{data_path}")).await
+}
+
 async fn chapter_images(
     files: &Files,
     comic: &LocalComic,
@@ -530,11 +544,16 @@ async fn export_input(files: &Files, path: String, staging: &Path, index: usize)
 pub(crate) struct Entry {
     pub path: String,
     pub is_dir: bool,
+    #[serde(default)]
+    document_id: Option<String>,
 }
 
 pub(crate) struct Files {
     engine: Arc<Engine>,
     cancel: Arc<HttpCancellation>,
+    // DocumentsProvider IDs may be unrelated to display paths. These receipts
+    // belong exclusively to the current operation.
+    document_ids: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl Files {
@@ -542,6 +561,7 @@ impl Files {
         Self {
             engine,
             cancel: Arc::new(HttpCancellation::new()),
+            document_ids: Default::default(),
         }
     }
     fn check(&self) -> Result<()> {
@@ -562,16 +582,48 @@ impl Files {
             .await
     }
     pub(crate) async fn list(&self, path: &str) -> Result<Vec<Entry>> {
+        self.list_entries(path, false).await
+    }
+    async fn refresh_request(&self, operation: &str, path: &str) -> Result<Value> {
+        let id = self
+            .document_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(path)
+            .cloned();
+        self.platform(operation, path, id.as_deref()).await
+    }
+    async fn list_entries(&self, path: &str, skip_links: bool) -> Result<Vec<Entry>> {
         self.check()?;
         if saf(path) {
-            return Ok(serde_json::from_value(
-                self.platform("list", path, None).await?,
-            )?);
+            if !skip_links {
+                return Ok(serde_json::from_value(
+                    self.platform("list", path, None).await?,
+                )?);
+            }
+            let entries: Vec<Entry> =
+                serde_json::from_value(self.refresh_request("listForRefresh", path).await?)?;
+            let mut ids = self.document_ids.lock().unwrap_or_else(|e| e.into_inner());
+            for entry in &entries {
+                let file = name(&entry.path);
+                if entry.is_dir
+                    || file.eq_ignore_ascii_case("ComicInfo.xml")
+                    || file.eq_ignore_ascii_case("metadata.json")
+                {
+                    if let Some(id) = &entry.document_id {
+                        ids.insert(entry.path.clone(), id.clone());
+                    }
+                }
+            }
+            return Ok(entries);
         }
         let mut result = Vec::new();
         for entry in std::fs::read_dir(path)? {
             let entry = entry?;
             let kind = entry.file_type()?;
+            if skip_links && (kind.is_symlink() || !(kind.is_file() || kind.is_dir())) {
+                continue;
+            }
             ensure!(
                 !kind.is_symlink(),
                 "Symbolic links cannot be imported: {}",
@@ -580,6 +632,7 @@ impl Files {
             result.push(Entry {
                 path: entry.path().to_string_lossy().into_owned(),
                 is_dir: kind.is_dir(),
+                document_id: None,
             });
         }
         result.sort_by(|a, b| a.path.cmp(&b.path));
@@ -798,6 +851,8 @@ async fn scan(files: &Files, candidate: &Candidate) -> Result<(LocalComic, Vec<S
         Value::Object(chapters)
     };
     let comic = LocalComic {
+        is_missing: false,
+        description: String::new(),
         id: String::new(),
         title: candidate
             .title
@@ -938,6 +993,17 @@ impl Database {
             &self.favorites.db,
             TransactionBehavior::Immediate,
         )?;
+        self.insert_new(comic, origin)?;
+        self.link(comic, folder)?;
+        self.favorites.db.execute(
+            "INSERT INTO local_library.local_operation_commits VALUES (?)",
+            [token],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+    // Called inside the import or refresh transaction.
+    fn insert_new(&self, comic: &mut LocalComic, origin: &str) -> Result<()> {
         comic.id = self.favorites.db.query_row(
             "SELECT CAST(next_value AS TEXT) FROM local_library.local_id_sequence WHERE id=1",
             [],
@@ -962,12 +1028,6 @@ impl Database {
             "INSERT OR REPLACE INTO local_library.local_import_origins VALUES (?,?,?)",
             params![origin, comic.id, comic.comic_type],
         )?;
-        self.link(comic, folder)?;
-        self.favorites.db.execute(
-            "INSERT INTO local_library.local_operation_commits VALUES (?)",
-            [token],
-        )?;
-        tx.commit()?;
         Ok(())
     }
     fn committed(&self, token: &str) -> Result<bool> {
@@ -1410,6 +1470,128 @@ mod tests {
     }
     fn no_errors(value: &Value) {
         assert_eq!(value["errors"], json!([]), "{value}");
+    }
+
+    #[tokio::test]
+    async fn refresh_discovers_updates_marks_and_restores_the_same_record() -> Result<()> {
+        let f = Fixture::new()?;
+        let root = Path::new(&f.options.local_path);
+        let path = f.book("library/Book", false)?;
+        let book = Path::new(&path);
+        std::fs::write(book.join("ComicInfo.xml"), b"<ComicInfo><Title>First</Title><Writer>Writer</Writer><Genre>One, Two</Genre></ComicInfo>")?;
+        let result = f.run(json!({"mode":"refresh"})).await?;
+        no_errors(&result);
+        assert_eq!(
+            result["refresh"],
+            json!({"discovered":1,"updated":0,"missing":0})
+        );
+        let library = f.library()?;
+        let original = library.find_name("First")?.unwrap();
+        assert_eq!(original.tags, ["One", "Two"]);
+        assert_eq!(original.subtitle, "Writer");
+        std::fs::write(
+            book.join("metadata.json"),
+            br#"{"title":"Second","summary":"Synopsis"}"#,
+        )?;
+        let result = f.run(json!({"mode":"refresh"})).await?;
+        assert_eq!(
+            result["refresh"],
+            json!({"discovered":0,"updated":1,"missing":0})
+        );
+        let changed = library.find_name("Second")?.unwrap();
+        assert_eq!(changed.id, original.id);
+        assert_eq!(changed.description, "Synopsis");
+        assert_eq!(changed.subtitle, "Writer");
+        let pages = f
+            .run(json!({"mode":"images","id":original.id,"type":0,"episode":1}))
+            .await?;
+        assert_eq!(pages["images"].as_array().unwrap().len(), 1);
+        let moved = root.with_file_name("Away");
+        std::fs::rename(book, &moved)?;
+        f.book("library/New book", true)?;
+        let result = f.run(json!({"mode":"refresh"})).await?;
+        assert_eq!(
+            result["refresh"],
+            json!({"discovered":1,"updated":0,"missing":1})
+        );
+        assert!(library.find(&original.id, 0)?.unwrap().is_missing);
+        assert!(!library.downloaded(&original.id, 0, None, None)?);
+        std::fs::rename(moved, book)?;
+        let result = f.run(json!({"mode":"refresh"})).await?;
+        assert_eq!(
+            result["refresh"],
+            json!({"discovered":0,"updated":1,"missing":0})
+        );
+        assert!(!library.find(&original.id, 0)?.unwrap().is_missing);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn refresh_large_metadata_batch_uses_one_database_snapshot() -> Result<()> {
+        let f = Fixture::new()?;
+        let mut directories = Vec::new();
+        for index in 0..80 {
+            directories.push(f.book(&format!("library/Book{index}"), false)?);
+        }
+        no_errors(&f.run(json!({"mode":"refresh"})).await?);
+        let metadata = json!({"description":"s".repeat(48 * 1024)}).to_string();
+        for path in directories {
+            std::fs::write(Path::new(&path).join("metadata.json"), &metadata)?;
+        }
+        let result = f.run(json!({"mode":"refresh"})).await?;
+        no_errors(&result);
+        assert_eq!(result["refresh"]["updated"], 80);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn refresh_after_offline_startup_never_scans_the_fallback_root() -> Result<()> {
+        let f = Fixture::new()?;
+        f.book("library/Book", false)?;
+        no_errors(&f.run(json!({"mode":"refresh"})).await?);
+        let before = f.library()?.list("time_desc", None, None)?;
+        std::fs::write(
+            Path::new(&f.options.data_path).join("local_path"),
+            "android://offline",
+        )?;
+        std::fs::rename(
+            Path::new(&f.options.local_path).join("Book"),
+            Path::new(&f.options.cache_path).join("Book"),
+        )?;
+        let failed = f.run(json!({"mode":"refresh"})).await?;
+        assert!(!failed["errors"].as_array().unwrap().is_empty());
+        assert_eq!(before, f.library()?.list("time_desc", None, None)?);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn refresh_retains_source_chapter_groups_and_counts_only_readable_chapters() -> Result<()>
+    {
+        let f = Fixture::new()?;
+        f.book("library/Series", true)?;
+        std::fs::rename(
+            Path::new(&f.options.local_path).join("Series/One"),
+            Path::new(&f.options.local_path).join("Series/ch_1"),
+        )?;
+        let library = f.library()?;
+        let chapters =
+            json!({"Volume I":{"ch:1":"First","unavailable":"Second"},"Volume II":{"Two":"Third"}});
+        let record: LocalComic = serde_json::from_value(
+            json!({"id":"remote","title":"Series","subtitle":"","tags":[],"directory":"Series","chapters":chapters,"cover":"cover.jpg","comic_type":42,"downloaded_chapters":["unavailable"],"created_at":100}),
+        )?;
+        library.save(record)?;
+        let result = f.run(json!({"mode":"refresh"})).await?;
+        no_errors(&result);
+        let book = library.find("remote", 42)?.unwrap();
+        assert_eq!(book.chapters, chapters);
+        assert_eq!(book.downloaded_chapters, ["ch:1", "Two"]);
+        assert!(!book.is_missing);
+        let result = f.run(json!({"mode":"refresh"})).await?;
+        assert_eq!(
+            result["refresh"],
+            json!({"discovered":0,"updated":0,"missing":0})
+        );
+        Ok(())
     }
 
     #[tokio::test]

@@ -480,6 +480,8 @@ mod tests {
             crate::local::LocalLibrary::open(&format!("{}/local.db", work.options.data_path))?;
         library.save_download(
             LocalComic {
+                is_missing: false,
+                description: String::new(),
                 id: "comic".into(),
                 title: "test".into(),
                 subtitle: String::new(),

@@ -3,8 +3,14 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+mod categories;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LocalComic {
+    #[serde(default)]
+    pub is_missing: bool,
+    #[serde(default)]
+    pub description: String,
     pub id: String,
     pub title: String,
     pub subtitle: String,
@@ -50,11 +56,12 @@ pub struct LocalLibrary {
     db: Connection,
 }
 
-fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalComic> {
+pub(crate) fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalComic> {
     fn json<T: serde::de::DeserializeOwned>(
         r: &rusqlite::Row<'_>,
-        index: usize,
+        column: &str,
     ) -> rusqlite::Result<T> {
+        let index = r.as_ref().column_index(column)?;
         let text: String = r.get(index)?;
         serde_json::from_str(&text).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(
@@ -65,16 +72,18 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<LocalComic> {
         })
     }
     Ok(LocalComic {
-        id: r.get(0)?,
-        title: r.get(1)?,
-        subtitle: r.get(2)?,
-        tags: json(r, 3)?,
-        directory: r.get(4)?,
-        chapters: json(r, 5)?,
-        cover: r.get(6)?,
-        comic_type: r.get(7)?,
-        downloaded_chapters: json(r, 8)?,
-        created_at: r.get::<_, Option<i64>>(9)?.unwrap_or(0),
+        is_missing: r.get("is_missing")?,
+        description: r.get("description")?,
+        id: r.get("id")?,
+        title: r.get("title")?,
+        subtitle: r.get("subtitle")?,
+        tags: json(r, "tags")?,
+        directory: r.get("directory")?,
+        chapters: json(r, "chapters")?,
+        cover: r.get("cover")?,
+        comic_type: r.get("comic_type")?,
+        downloaded_chapters: json(r, "downloadedChapters")?,
+        created_at: r.get::<_, Option<i64>>("created_at")?.unwrap_or(0),
     })
 }
 
@@ -116,14 +125,32 @@ impl LocalLibrary {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS comics (id TEXT NOT NULL,title TEXT NOT NULL,subtitle TEXT NOT NULL,
             tags TEXT NOT NULL,directory TEXT NOT NULL,chapters TEXT NOT NULL,cover TEXT NOT NULL,comic_type INTEGER NOT NULL,
-            downloadedChapters TEXT NOT NULL,created_at INTEGER,PRIMARY KEY(id,comic_type))")?;
+            downloadedChapters TEXT NOT NULL,created_at INTEGER,PRIMARY KEY(id,comic_type));
+            CREATE TABLE IF NOT EXISTS local_missing(id TEXT NOT NULL,comic_type INTEGER NOT NULL,PRIMARY KEY(id,comic_type));
+            CREATE TRIGGER IF NOT EXISTS clear_local_missing AFTER DELETE ON comics BEGIN
+                DELETE FROM local_missing WHERE id=OLD.id AND comic_type=OLD.comic_type;
+            END;")?;
+        categories::initialize(&db)?;
+        if !has_description(&db)? {
+            let migration = rusqlite::Transaction::new_unchecked(
+                &db,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            if !has_description(&db)? {
+                db.execute(
+                    "ALTER TABLE comics ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+                    [],
+                )?;
+            }
+            migration.commit()?;
+        }
         Ok(Self { db })
     }
     pub fn find(&self, id: &str, comic_type: i32) -> Result<Option<LocalComic>> {
         Ok(self
             .db
             .query_row(
-                "SELECT * FROM comics WHERE id=? AND comic_type=?",
+                "SELECT c.*,m.id IS NOT NULL AS is_missing FROM comics c LEFT JOIN local_missing m USING(id,comic_type) WHERE c.id=? AND c.comic_type=?",
                 params![id, comic_type],
                 row,
             )
@@ -133,7 +160,7 @@ impl LocalLibrary {
         Ok(self
             .db
             .query_row(
-                "SELECT * FROM comics WHERE title=? OR directory=?",
+                "SELECT c.*,m.id IS NOT NULL AS is_missing FROM comics c LEFT JOIN local_missing m USING(id,comic_type) WHERE title=? OR directory=?",
                 params![name, name],
                 row,
             )
@@ -163,6 +190,10 @@ impl LocalLibrary {
             "CREATE TABLE IF NOT EXISTS download_commits (token TEXT PRIMARY KEY)",
         )?;
         let transaction = self.db.unchecked_transaction()?;
+        self.db.execute(
+            "DELETE FROM local_missing WHERE id=? AND comic_type=?",
+            params![comic.id, comic.comic_type],
+        )?;
         self.save_row(comic)?;
         self.db
             .execute("INSERT OR IGNORE INTO download_commits VALUES (?)", [token])?;
@@ -186,6 +217,9 @@ impl LocalLibrary {
     }
     fn save_row(&self, mut comic: LocalComic) -> Result<()> {
         if let Some(old) = self.find(&comic.id, comic.comic_type)? {
+            if comic.description.is_empty() {
+                comic.description = old.description;
+            }
             comic.downloaded_chapters.extend(old.downloaded_chapters);
         }
         let mut seen = std::collections::HashSet::new();
@@ -203,23 +237,7 @@ impl LocalLibrary {
         keyword: Option<&str>,
         limit: Option<u32>,
     ) -> Result<Vec<LocalComic>> {
-        let order = match sort {
-            "name" => "title DESC",
-            "time_asc" => "created_at ASC",
-            _ => "created_at DESC",
-        };
-        let query=format!("SELECT * FROM comics WHERE ?1 IS NULL OR title LIKE ?1 OR tags LIKE ?1 OR subtitle LIKE ?1 ORDER BY {order} LIMIT ?2");
-        Ok(self
-            .db
-            .prepare(&query)?
-            .query_map(
-                params![
-                    keyword.map(|v| format!("%{v}%")),
-                    limit.map(i64::from).unwrap_or(-1)
-                ],
-                row,
-            )?
-            .collect::<rusqlite::Result<_>>()?)
+        self.list_filtered(sort, keyword, limit, None, false)
     }
     pub fn delete(&self, keys: &[crate::favorites::Key]) -> Result<()> {
         let transaction = self.db.unchecked_transaction()?;
@@ -267,6 +285,9 @@ impl LocalLibrary {
         let Some(mut comic) = self.find(id, comic_type)? else {
             return Ok(false);
         };
+        if comic.is_missing {
+            return Ok(false);
+        }
         let Some(episode) = episode else {
             return Ok(true);
         };
@@ -289,10 +310,22 @@ impl LocalLibrary {
     }
 }
 
+fn has_description(db: &Connection) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('comics') WHERE name='description')",
+        [],
+        |row| row.get(0),
+    )?)
+}
+
 pub(crate) fn write_row(db: &Connection, table: &str, comic: &LocalComic) -> Result<()> {
-    db.execute(&format!("INSERT OR REPLACE INTO {table} (id,title,subtitle,tags,directory,chapters,cover,comic_type,downloadedChapters,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)"),
+    db.execute(&format!("INSERT INTO {table} (id,title,subtitle,tags,directory,chapters,cover,comic_type,downloadedChapters,created_at,description)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id,comic_type) DO UPDATE SET
+        title=excluded.title,subtitle=excluded.subtitle,tags=excluded.tags,directory=excluded.directory,
+        chapters=excluded.chapters,cover=excluded.cover,downloadedChapters=excluded.downloadedChapters,
+        created_at=excluded.created_at,description=excluded.description"),
         params![comic.id,comic.title,comic.subtitle,serde_json::to_string(&comic.tags)?,comic.directory,
-            serde_json::to_string(&comic.chapters)?,comic.cover,comic.comic_type,serde_json::to_string(&comic.downloaded_chapters)?,comic.created_at])?;
+            serde_json::to_string(&comic.chapters)?,comic.cover,comic.comic_type,serde_json::to_string(&comic.downloaded_chapters)?,comic.created_at,comic.description])?;
     Ok(())
 }
 
@@ -300,9 +333,26 @@ pub(crate) fn write_row(db: &Connection, table: &str, comic: &LocalComic) -> Res
 mod tests {
     use super::*;
     #[test]
+    fn reads_existing_description_regardless_of_column_order() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("local.db");
+        let db = Connection::open(&path)?;
+        db.execute_batch("CREATE TABLE comics (id TEXT,title TEXT,subtitle TEXT,description TEXT,tags TEXT,directory TEXT,chapters TEXT,cover TEXT,comic_type INTEGER,downloadedChapters TEXT,created_at INTEGER,managed_by_app INTEGER DEFAULT 1,PRIMARY KEY(id,comic_type));
+            INSERT INTO comics VALUES('1','Book','Author','Summary','[\"Tag\"]','book','null','cover.jpg',0,'[]',123,0);")?;
+        drop(db);
+        let library = LocalLibrary::open(path.to_str().unwrap())?;
+        let comic = library.list("time_desc", None, None)?.pop().unwrap();
+        assert_eq!(comic.description, "Summary");
+        assert_eq!(comic.tags, ["Tag"]);
+        assert_eq!(comic.created_at, 123);
+        Ok(())
+    }
+    #[test]
     fn merges_progress_and_resolves_grouped_chapters() -> Result<()> {
         let db = LocalLibrary::open(":memory:")?;
         let comic = LocalComic {
+            is_missing: false,
+            description: String::new(),
             id: "2".into(),
             title: "title".into(),
             subtitle: String::new(),

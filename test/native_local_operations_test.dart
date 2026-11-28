@@ -22,6 +22,8 @@ class Fixture {
   bool failCopy = false;
   bool failRename = false;
   bool failRemove = false;
+  Completer<void>? listingBook;
+  final Map<String, String> documentIds = {};
 
   Fixture(this.directory, this.runtime, this.saf) {
     events = pump();
@@ -88,13 +90,30 @@ class Fixture {
         final path = data['path'] as String;
         final mapped = native(path);
         final to = data['to'] as String?;
+        if (data['operation'] == 'listForRefresh' ||
+            data['operation'] == 'readMetadata') {
+          final id = documentIds[path];
+          if (id != null && to != id)
+            throw StateError('Missing opaque document ID');
+        }
         switch (data['operation']) {
+          case 'listForRefresh':
           case 'list':
+            if (path == 'android://library/B' &&
+                listingBook != null &&
+                !listingBook!.isCompleted) {
+              listingBook!.complete();
+              await release!.future;
+            }
             result = await Directory(mapped)
                 .list()
                 .map(
                   (entry) => {
                     'path': '$path/${entry.path.split(RegExp(r'[/\\]')).last}',
+                    'document_id': documentIds.putIfAbsent(
+                      '$path/${entry.path.split(RegExp(r'[/\\]')).last}',
+                      () => 'node-${documentIds.length}',
+                    ),
                     'is_dir': entry is Directory,
                   },
                 )
@@ -102,6 +121,8 @@ class Fixture {
           case 'exists':
             result =
                 await Directory(mapped).exists() || await File(mapped).exists();
+          case 'isDirectoryForRefresh':
+            result = await Directory(mapped).exists();
           case 'modified':
             result = (await Directory(
               mapped,
@@ -111,6 +132,8 @@ class Fixture {
           case 'touch':
             await File(mapped).create();
           case 'read':
+            result = await File(mapped).readAsBytes();
+          case 'readMetadata':
             result = await File(mapped).readAsBytes();
           case 'removeFile':
             await File(mapped).delete();
@@ -209,6 +232,55 @@ void main() {
   }
   setUpAll(() => RustLib.init(externalLibrary: ExternalLibrary.open(library)));
   tearDownAll(RustLib.dispose);
+
+  test(
+    'SAF refresh preserves the previous snapshot on cancellation or disconnection',
+    () async {
+      final f = await Fixture.open(saf: true);
+      final store = await LocalStore.open(
+        path: '${f.directory.path}/data/local.db',
+      );
+      final root = Directory(f.native(f.root));
+      try {
+        final first = await Directory('${root.path}/A').create();
+        await File('${first.path}/1.jpg').writeAsBytes([1]);
+        final initial = await f.run({'mode': 'refresh'});
+        expect(initial['errors'], isEmpty);
+        expect(initial['refresh']['discovered'], 1);
+        final original = store.list(sort: 'time_desc');
+        final second = await Directory('${root.path}/B').create();
+        await File('${second.path}/1.jpg').writeAsBytes([1]);
+        await File(
+          '${first.path}/metadata.json',
+        ).writeAsString('{"title":"Changed"}');
+        f.listingBook = Completer<void>();
+        f.release = Completer<void>();
+        final operation = await f.start({'mode': 'refresh'});
+        final result = f.finish(operation);
+        await f.listingBook!.future.timeout(const Duration(seconds: 5));
+        operation.cancel();
+        f.release!.complete();
+        expect((await result)['cancelled'], true);
+        expect(store.list(sort: 'time_desc'), original);
+        final disconnected = await root.rename('${root.path}_offline');
+        final failed = await f.run({'mode': 'refresh'});
+        expect(failed['errors'], isNotEmpty);
+        expect(store.list(sort: 'time_desc'), original);
+        await disconnected.rename(root.path);
+        final refreshed = await f.run({'mode': 'refresh'});
+        expect(refreshed['errors'], isEmpty);
+        expect(refreshed['refresh'], {
+          'discovered': 1,
+          'updated': 1,
+          'missing': 0,
+        });
+      } finally {
+        store.close();
+        store.dispose();
+        await f.close();
+      }
+    },
+  );
 
   test(
     'exports same-named comics from SAF without overwriting either output',

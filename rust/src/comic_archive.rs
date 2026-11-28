@@ -78,6 +78,8 @@ pub fn import(input: &str, cache: &str, local: &str, database: &str) -> Result<S
         copy_images(&images, staging.path())?;
     }
     let record = crate::local::LocalComic {
+        is_missing: false,
+        description: metadata["description"].as_str().unwrap_or_default().into(),
         id: library.next_id(0)?,
         title: title.into(),
         subtitle: metadata["author"].as_str().unwrap_or_default().into(),

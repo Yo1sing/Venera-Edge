@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:venera_edge/components/components.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/js_engine.dart';
@@ -6,6 +7,7 @@ import 'package:venera_edge/foundation/js_engine.dart';
 import 'package:flutter/widgets.dart' show ChangeNotifier;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:venera_edge/src/rust/api/history.dart' show ComicKey;
 import 'package:venera_edge/src/rust/api/local.dart' as backend;
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
 import 'package:venera_edge/foundation/comic_type.dart';
@@ -18,6 +20,17 @@ import 'package:venera_edge/utils/translations.dart';
 
 import 'app.dart';
 import 'history.dart';
+
+part 'local_library.dart';
+
+typedef LocalChapter = ({
+  String id,
+  String title,
+  int number,
+  int chapter,
+  int? group,
+  String? groupName,
+});
 
 class LocalComic with HistoryMixin implements Comic {
   @override
@@ -52,6 +65,10 @@ class LocalComic with HistoryMixin implements Comic {
 
   final DateTime createdAt;
 
+  final bool isMissing;
+  @override
+  final String description;
+
   const LocalComic({
     required this.id,
     required this.title,
@@ -63,10 +80,14 @@ class LocalComic with HistoryMixin implements Comic {
     required this.comicType,
     required this.downloadedChapters,
     required this.createdAt,
+    this.isMissing = false,
+    this.description = '',
   });
 
   LocalComic.fromBackend(Map<String, dynamic> row)
     : id = row['id'],
+      isMissing = row['is_missing'] ?? false,
+      description = row['description'] ?? '',
       title = row['title'],
       subtitle = row['subtitle'],
       tags = List<String>.from(row['tags']),
@@ -79,6 +100,28 @@ class LocalComic with HistoryMixin implements Comic {
 
   File get coverFile => File(FilePath.join(baseDir, cover));
 
+  Future<int> get diskSize async {
+    final path = baseDir;
+    if (path.startsWith('android://')) {
+      final bytes = await const MethodChannel(
+        'venera/local_library',
+      ).invokeMethod<int>('storageBytes', path);
+      if (bytes == null || bytes < 0) {
+        throw FileSystemException('File size unavailable', path);
+      }
+      return bytes;
+    }
+    final dir = Directory(path);
+    if (!await dir.exists()) {
+      throw FileSystemException('Directory unavailable', dir.path);
+    }
+    var bytes = 0;
+    await for (final entry in dir.list(recursive: true, followLinks: false)) {
+      if (entry is File) bytes += await entry.length();
+    }
+    return bytes;
+  }
+
   String get baseDir =>
       (directory.startsWith('android://') ||
           directory.startsWith('/') ||
@@ -86,9 +129,6 @@ class LocalComic with HistoryMixin implements Comic {
           p.isAbsolute(directory))
       ? directory
       : FilePath.join(LocalManager().path, directory);
-
-  @override
-  String get description => "";
 
   @override
   String get sourceKey =>
@@ -111,21 +151,87 @@ class LocalComic with HistoryMixin implements Comic {
   @override
   int? get maxPage => null;
 
-  void read() {
-    var history = HistoryManager().find(id, comicType);
-    final start = LocalManager().readingStart(this);
+  Iterable<LocalChapter> get availableChapters sync* {
+    final chapters = this.chapters;
+    if (chapters == null) return;
+    final downloaded = downloadedChapters.toSet();
+    final Iterable<(String?, Map<String, String>)> groups = chapters.isGrouped
+        ? chapters.groups.map((name) => (name, chapters.getGroup(name)))
+        : [(null, chapters.allChapters)];
+    var number = 0;
+    var group = 0;
+    for (final (name, entries) in groups) {
+      group++;
+      var chapter = 0;
+      for (final entry in entries.entries) {
+        number++;
+        chapter++;
+        if (downloaded.contains(entry.key)) {
+          yield (
+            id: entry.key,
+            title: entry.value,
+            number: number,
+            chapter: chapter,
+            group: name == null ? null : group,
+            groupName: name,
+          );
+        }
+      }
+    }
+  }
+
+  void read({String? chapterId, String? groupName}) {
+    final comic = LocalManager().find(id, comicType);
+    if (comic == null || comic.isMissing) {
+      App.rootContext.showMessage(message: 'Files missing'.tl);
+      return;
+    }
+    final history = HistoryManager().find(id, comicType);
+    final available = comic.availableChapters.toList();
+    int chapter = 1;
+    int? page = history?.page;
+    if (comic.hasChapters) {
+      LocalChapter? selected;
+      if (chapterId != null) {
+        selected = available.where((item) {
+          return item.id == chapterId &&
+              (groupName == null || item.groupName == groupName);
+        }).firstOrNull;
+        page = 1;
+      } else {
+        selected = available.where((item) {
+          if (history == null) return false;
+          if (history.group == null) return item.number == history.ep;
+          return item.chapter == history.ep && item.group == history.group;
+        }).firstOrNull;
+        if (selected == null) {
+          final start = LocalManager().readingStart(comic);
+          selected = available.where((item) {
+            return item.chapter == start?.chapter && item.group == start?.group;
+          }).firstOrNull;
+          page = 1;
+        }
+      }
+      if (selected == null) {
+        App.rootContext.showMessage(message: 'No downloaded chapters'.tl);
+        return;
+      }
+      chapter = selected.number;
+    }
     App.rootContext.to(
       () => Reader(
         type: comicType,
         cid: id,
-        name: title,
-        chapters: chapters,
-        initialChapter: history?.ep ?? start?.chapter,
-        initialPage: history?.page,
-        initialChapterGroup: history?.group ?? start?.group,
-        history: history ?? History.fromModel(model: this, ep: 0, page: 0),
-        author: subtitle,
-        tags: tags,
+        name: comic.title,
+        chapters: comic.chapters,
+        initialChapter: chapter,
+        initialPage: page,
+        offlineChapters: comic.hasChapters
+            ? available.map((item) => item.number).toSet()
+            : {1},
+        history: history ?? History.fromModel(model: comic, ep: 0, page: 0),
+        author: comic.subtitle,
+        tags: comic.tags,
       ),
     );
   }
@@ -156,9 +262,11 @@ class LocalManager with ChangeNotifier {
   }
 
   late backend.LocalStore _store;
+  late final library = LocalLibrary._(this, notifyListeners);
 
   /// path to the directory where all the comics are stored
   late String path;
+  int refreshGeneration = 0;
 
   Directory get directory => Directory(path);
 
@@ -204,8 +312,19 @@ class LocalManager with ChangeNotifier {
   List<LocalComic> _comics(String json) => (jsonDecode(json) as List)
       .map((row) => LocalComic.fromBackend(Map<String, dynamic>.from(row)))
       .toList();
-  List<LocalComic> getComics(LocalSortType sortType) =>
-      _comics(_store.list(sort: sortType.value));
+  List<LocalComic> getComics(
+    LocalSortType sortType, {
+    String? keyword,
+    int? folder,
+    bool uncategorized = false,
+  }) => _comics(
+    _store.listCategory(
+      sort: sortType.value,
+      keyword: keyword,
+      folder: folder,
+      uncategorized: uncategorized,
+    ),
+  );
   LocalComic? find(String id, ComicType comicType) {
     final json = _store.find(id: id, comicType: comicType.value);
     return json == null ? null : LocalComic.fromBackend(jsonDecode(json));
@@ -270,6 +389,25 @@ class LocalManager with ChangeNotifier {
   Future<void> restoreDownloadingTasks() => DownloadQueueView.initialize();
   void addTask(DownloadTask task) => DownloadQueueView.add(task);
 
+  Future<void> refreshLibrary() async {
+    try {
+      final result = await runOperation({'mode': 'refresh'});
+      final summary = result['refresh'];
+      if (summary == null || result['cancelled'] == true) return;
+      App.rootContext.showMessage(
+        message: 'Discovered @new, updated @updated, missing @missing'
+            .tlParams({
+              'new': summary['discovered'],
+              'updated': summary['updated'],
+              'missing': summary['missing'],
+            }),
+      );
+    } catch (error, stack) {
+      Log.error('Local Comics', error, stack);
+      App.rootContext.showMessage(message: error.toString());
+    }
+  }
+
   Future<Map<String, dynamic>> runOperation(
     Map<String, dynamic> request, {
     bool showProgress = true,
@@ -291,7 +429,11 @@ class LocalManager with ChangeNotifier {
             App.rootContext,
             barrierDismissible: false,
             onCancel: operation.cancel,
-            message: mode == 'export' ? 'Exporting'.tl : null,
+            message: mode == 'refresh'
+                ? 'Refresh local library'.tl
+                : mode == 'export'
+                ? 'Exporting'.tl
+                : null,
             withProgress: mode == 'export',
           )
         : null;
@@ -309,7 +451,12 @@ class LocalManager with ChangeNotifier {
           continue;
         }
         final result = Map<String, dynamic>.from(event['result']);
-        if (mode != 'images' && mode != 'recover' && mode != 'export') {
+        if (mode == 'refresh') {
+          if (result['refresh'] != null) {
+            refreshGeneration++;
+            notifyListeners();
+          }
+        } else if (mode != 'images' && mode != 'recover' && mode != 'export') {
           notifyListeners();
           LocalFavoritesManager().initCounts();
           HistoryManager().notifyExternalChanges();
@@ -394,6 +541,7 @@ class LocalManager with ChangeNotifier {
 }
 
 enum LocalSortType {
+  custom("custom"),
   name("name"),
   timeAsc("time_asc"),
   timeDesc("time_desc");

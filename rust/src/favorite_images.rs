@@ -364,6 +364,8 @@ mod tests {
         let library =
             crate::local::LocalLibrary::open(&dir.path().join("local.db").to_string_lossy())?;
         let mut comic = crate::local::LocalComic {
+            is_missing: false,
+            description: String::new(),
             id: "comic-id".into(),
             title: "test".into(),
             subtitle: String::new(),

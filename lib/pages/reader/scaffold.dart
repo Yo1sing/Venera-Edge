@@ -393,6 +393,11 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   }
 
   Widget buildBottom() {
+    final reader = context.reader;
+    final hasChapterBefore =
+        reader.adjacentChapter(reader.chapter, forward: false) != null;
+    final hasChapterAfter =
+        reader.adjacentChapter(reader.chapter, forward: true) != null;
     // Use maxPage for display (excluding chapter comments page)
     final displayPage = context.reader.page.clamp(1, context.reader.maxPage);
     var text = "E${context.reader.chapter} : P$displayPage";
@@ -503,10 +508,10 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
               const SizedBox(width: 8),
               IconButton.filledTonal(
                 onPressed: () => !isReversed
-                    ? context.reader.chapter > 1
+                    ? hasChapterBefore
                           ? context.reader.toPrevChapter()
                           : context.reader.toPage(1)
-                    : context.reader.chapter < context.reader.maxChapter
+                    : hasChapterAfter
                     ? context.reader.toNextChapter()
                     : context.reader.toPage(context.reader.maxPage),
                 icon: const Icon(Icons.first_page),
@@ -514,10 +519,10 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
               Expanded(child: buildSlider()),
               IconButton.filledTonal(
                 onPressed: () => !isReversed
-                    ? context.reader.chapter < context.reader.maxChapter
+                    ? hasChapterAfter
                           ? context.reader.toNextChapter()
                           : context.reader.toPage(context.reader.maxPage)
-                    : context.reader.chapter > 1
+                    : hasChapterBefore
                     ? context.reader.toPrevChapter()
                     : context.reader.toPage(1),
                 icon: const Icon(Icons.last_page),
@@ -731,7 +736,10 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
 
   bool shouldShowChapterComments() {
     // Check if chapters exist
-    if (context.reader.widget.chapters == null) return false;
+    if (context.reader.widget.chapters == null ||
+        context.reader.offlineChapters != null) {
+      return false;
+    }
 
     // Check if setting is enabled
     var showChapterComments = appdata.settings.getReaderSetting(

@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.Settings
+import android.provider.DocumentsContract
 import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.result.ActivityResultCallback
@@ -28,9 +29,11 @@ import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 import io.flutter.plugins.GeneratedPluginRegistrant
 import java.io.File
 import java.io.FileOutputStream
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : FlutterFragmentActivity() {
@@ -113,6 +116,33 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         GeneratedPluginRegistrant.registerWith(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        MethodChannel(messenger, "venera/local_library", StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue()).setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "listDirectory", "readMetadata", "isDirectory" -> {
+                        val path = requireNotNull(call.argument<String>("path"))
+                        val doc = libraryDocument(path, call.argument<String>("documentId"))
+                        when (call.method) {
+                            "isDirectory" -> {
+                                if (doc != null) contentResolver.requireLibraryDirectory(doc)
+                                result.success(doc != null)
+                            }
+                            "listDirectory" -> result.success(listLibraryDirectory(path, requireNotNull(doc) { "Directory unavailable: $path" }))
+                            else -> result.success(readLibraryMetadata(requireNotNull(doc) { "File unavailable: $path" }))
+                        }
+                    }
+                    "storageBytes" -> {
+                        val path = call.arguments as String
+                        result.success(localStorageBytes(contentResolver, requireNotNull(libraryDocument(path)) { "Directory unavailable: $path" }))
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (e: Exception) {
+                result.error("library_unavailable", e.message, null)
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "venera/method_channel"
@@ -226,6 +256,80 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun libraryDocument(path: String, knownId: String? = null): Uri? {
+        require(path.startsWith("android://")) { "Expected a SAF directory" }
+        val id = path.removePrefix("android://").trimEnd('/')
+        val (tree, rootId) = contentResolver.persistedUriPermissions.asSequence()
+            .filter { it.isReadPermission && DocumentsContract.isTreeUri(it.uri) }
+            .map { it.uri to DocumentsContract.getTreeDocumentId(it.uri) }
+            .filter { (_, root) -> id == root || id.startsWith("$root/") }
+            .maxByOrNull { (_, root) -> root.length }
+            ?: error("Read permission unavailable: $path")
+        if (knownId != null) return DocumentsContract.buildDocumentUriUsingTree(tree, knownId)
+        var documentId = rootId
+        val relative = id.removePrefix(rootId).trimStart('/')
+        if (relative.isNotEmpty()) {
+            for (name in relative.split('/')) {
+                require(name.isNotEmpty() && name != "." && name != "..") { "Invalid document path" }
+                val parent = DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
+                contentResolver.requireLibraryDirectory(parent)
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId)
+                val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val cursor = contentResolver.query(children, columns, null, null, null) ?: error("Directory unavailable: $path")
+                documentId = cursor.use {
+                    it.requireComplete()
+                    var child: String? = null
+                    while (it.moveToNext()) {
+                        if (it.getString(0) == name) {
+                            check(child == null) { "Ambiguous document name: $name" }
+                            child = requireNotNull(it.getString(1)) { "Document ID unavailable" }
+                        }
+                    }
+                    child
+                } ?: return null
+            }
+        }
+        return DocumentsContract.buildDocumentUriUsingTree(tree, documentId)
+    }
+
+    // flutter_saf returns an empty listing on provider failures. A refresh needs
+    // to distinguish that from a successful scan of an empty directory.
+    private fun listLibraryDirectory(path: String, doc: Uri): List<Map<String, Any>> {
+        contentResolver.requireLibraryDirectory(doc)
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(doc, DocumentsContract.getDocumentId(doc))
+        val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        return contentResolver.query(children, columns, null, null, null)?.use { cursor ->
+            cursor.requireComplete()
+            val entries = mutableListOf<Map<String, Any>>()
+            val names = mutableSetOf<String>()
+            while (cursor.moveToNext()) {
+                val name = cursor.getString(0)
+                require(name.isNotEmpty() && name != "." && name != ".." && !name.contains('/')) { "Invalid document name" }
+                check(names.add(name)) { "Ambiguous document name: $name" }
+                entries.add(mapOf("path" to "${path.trimEnd('/')}/$name",
+                    "document_id" to requireNotNull(cursor.getString(2)) { "Document ID unavailable" },
+                    "is_dir" to (cursor.getString(1) == DocumentsContract.Document.MIME_TYPE_DIR)))
+            }
+            entries
+        } ?: error("Directory unavailable: $path")
+    }
+
+    private fun readLibraryMetadata(doc: Uri): ByteArray? {
+        val limit = 1024 * 1024
+        val stream = contentResolver.openInputStream(doc) ?: error("File unavailable: $doc")
+        stream.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (output.size() <= limit) {
+                val count = input.read(buffer)
+                if (count < 0) return output.toByteArray()
+                output.write(buffer, 0, count)
+            }
+        }
+        return null
     }
 
     /// Ensure that the directory is accessible by dart:io

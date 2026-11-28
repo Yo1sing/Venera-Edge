@@ -284,6 +284,7 @@ impl Queue {
                 item["comicId"].as_str().unwrap_or_default()
             );
             let _comic = crate::http_policy::serial(&lock).await;
+            let _publish = crate::local_operations::refresh_lock(&options.data_path).await;
             let result = async {
                 let mut work = if let Some(work) = crate::download_files::read(&options, token)? {
                     work
@@ -621,14 +622,29 @@ impl Queue {
             id.clone(),
             destination.clone(),
         )?;
-        if ownership.committed()? {
-            ownership.clean(self, true).await?;
-            return Ok(());
+        {
+            let _publish = crate::local_operations::refresh_lock(&options.data_path).await;
+            if ownership.committed()? {
+                ownership.clean(self, true).await?;
+                return Ok(());
+            }
+            ownership.clean(self, false).await?;
         }
-        ownership.clean(self, false).await?;
-        let result = self
+        let data_path = options.data_path.clone();
+        let record = self
             .transfer(item, options, epoch, cancellation, &mut ownership, existing)
             .await;
+        // A refresh must see either the old library or the fully published download.
+        let _publish = crate::local_operations::refresh_lock(&data_path).await;
+        let result = async {
+            let record = record?;
+            ownership.promote(self, cancellation).await?;
+            let state = self.state.lock().map_err(|_| anyhow!("Queue poisoned"))?;
+            ensure!(state.epoch == epoch, "Download cancelled");
+            crate::local::LocalLibrary::open(&format!("{data_path}/local.db"))?
+                .save_download(record, &ownership.token)
+        }
+        .await;
         let cleanup = ownership.clean(self, false).await;
         result.and(cleanup)
     }
@@ -641,7 +657,7 @@ impl Queue {
         cancellation: &Arc<HttpCancellation>,
         ownership: &mut crate::download_files::Work,
         existing: Option<crate::local::LocalComic>,
-    ) -> Result<()> {
+    ) -> Result<crate::local::LocalComic> {
         let id = key(&item);
         let source = item["source"]
             .as_str()
@@ -915,7 +931,6 @@ impl Queue {
             cover
         };
         self.update(&id, epoch, json!({"message":"Saving files..."}), false)?;
-        ownership.promote(self, cancellation).await?;
         let tags = comic["tags"]
             .as_object()
             .map(|tags| {
@@ -937,7 +952,9 @@ impl Queue {
                     .collect()
             })
             .unwrap_or_else(|| crate::local::chapter_ids(&comic["chapters"]));
-        let record = crate::local::LocalComic {
+        Ok(crate::local::LocalComic {
+            is_missing: false,
+            description: comic["description"].as_str().unwrap_or_default().into(),
             id: comic_id,
             title: title.into(),
             subtitle: comic["subTitle"]
@@ -956,13 +973,7 @@ impl Queue {
             comic_type,
             downloaded_chapters,
             created_at: crate::cache::now_ms(),
-        };
-        let state = self.state.lock().map_err(|_| anyhow!("Queue poisoned"))?;
-        ensure!(state.epoch == epoch, "Download cancelled");
-        crate::local::LocalLibrary::open(&format!("{}/local.db", options.data_path))?
-            .save_download(record, &ownership.token)?;
-        drop(state);
-        Ok(())
+        })
     }
 }
 async fn evaluate_with_retry(
