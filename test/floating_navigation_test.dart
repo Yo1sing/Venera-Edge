@@ -1,10 +1,15 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:prism_ui/color.dart' as prism;
+import 'package:prism_ui/navigation_bar.dart' as prism;
 import 'package:prism_ui/navigation_dock.dart' as prism;
 import 'package:prism_ui/theme_data.dart' as prism;
 import 'package:venera_edge/components/app_theme.dart';
 import 'package:venera_edge/components/components.dart';
+import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/pages/main_navigation_glyphs.dart';
 import 'package:venera_edge/src/rust/frb_generated.dart';
 
@@ -12,6 +17,18 @@ class _SettingsApi extends Fake implements RustLibApi {
   @override
   String crateApiSettingsDefaultSettingsJson() =>
       '{"dataVersion":0,"bottomNavigationStyle":"floating"}';
+
+  @override
+  String crateApiSettingsPreviewAppDataEdits({
+    required String dataJson,
+    required String editsJson,
+    required bool strict,
+  }) {
+    final data = jsonDecode(dataJson);
+    final edit = jsonDecode(editsJson).single;
+    data['settings'][edit['key']] = edit['change']['value'];
+    return jsonEncode({'data': data});
+  }
 }
 
 final _items = [
@@ -26,6 +43,124 @@ final _items = [
 
 void main() {
   setUpAll(() => RustLib.initMock(api: _SettingsApi()));
+
+  for (final supportsNativeDock in [false, true]) {
+    testWidgets(
+      'iOS floating dock with native support set to $supportsNativeDock',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.viewPadding = const FakeViewPadding(bottom: 34);
+        tester.view.padding = const FakeViewPadding(bottom: 34);
+        addTearDown(tester.view.reset);
+
+        const viewType = 'venera/native_navigation_dock';
+        const host = MethodChannel('venera/method_channel');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(host, (call) async {
+          expect(call.method, 'supportsNativeNavigationDock');
+          return supportsNativeDock;
+        });
+        final updates = <Map<Object?, Object?>>[];
+        final created = <MethodChannel>[];
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+          call,
+        ) async {
+          if (call.method == 'create') {
+            expect(call.arguments['viewType'], viewType);
+            final view = MethodChannel('$viewType/${call.arguments['id']}');
+            created.add(view);
+            messenger.setMockMethodCallHandler(view, (call) async {
+              expect(call.method, 'update');
+              updates.add(call.arguments as Map<Object?, Object?>);
+              return null;
+            });
+          }
+          return null;
+        });
+
+        final pane = GlobalKey<NaviPaneState>();
+        final changes = <int>[];
+        final theme = AppTheme.resolve(
+          seed: AppTheme.blue,
+          brightness: Brightness.dark,
+          locales: const [Locale('en')],
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme.material,
+            builder: (context, child) => theme.wrap(child!),
+            home: NaviPane(
+              key: pane,
+              initialPage: 1,
+              paneItems: _items,
+              paneActions: const [],
+              navigatorKey: GlobalKey(),
+              observer: NaviObserver(),
+              onPageChanged: changes.add,
+              pageBuilder: (index) => Text('Page $index', key: ValueKey(index)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (!supportsNativeDock) {
+          expect(created, isEmpty);
+          expect(find.byType(prism.FloatingNavigationBar), findsOneWidget);
+          return;
+        }
+
+        final view = created.single;
+        Future<void> receive(String method, Object argument) async {
+          await messenger.handlePlatformMessage(
+            view.name,
+            view.codec.encodeMethodCall(MethodCall(method, argument)),
+            null,
+          );
+          await tester.pumpAndSettle();
+        }
+
+        expect(find.byType(prism.FloatingNavigationBar), findsNothing);
+        expect(
+          updates.last['labels'],
+          _items.map((item) => item.label).toList(),
+        );
+        expect(updates.last['selectedIndex'], 1);
+        expect(updates.last['brightness'], 'dark');
+        expect(updates.last['bottomInset'], 34);
+        await receive('heightChanged', 97.0);
+        expect(tester.getSize(find.byType(UiKitView)).height, 97);
+        expect(
+          NaviPane.floatingBottomInsetOf(tester.element(find.text('Page 1'))),
+          97,
+        );
+        final taps = <int>[];
+        pane.currentState!.addNaviItemTapListener(taps.add);
+        await receive('select', 2);
+        await receive('select', 2);
+        expect(changes, [2]);
+        expect(taps, [2, 2]);
+        expect(updates.last['selectedIndex'], 2);
+        expect(find.text('Page 2'), findsOneWidget);
+
+        tester.view.physicalSize = const Size(900, 844);
+        await tester.pumpAndSettle();
+        expect(find.byType(UiKitView), findsNothing);
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpAndSettle();
+        expect(created.length, 2);
+        expect(updates.last['selectedIndex'], 2);
+
+        appdata.settings['bottomNavigationStyle'] = 'standard';
+        addTearDown(
+          () => appdata.settings['bottomNavigationStyle'] = 'floating',
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(UiKitView), findsNothing);
+        expect(find.byType(prism.NavigationBar), findsOneWidget);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
 
   for (final brightness in Brightness.values) {
     testWidgets(

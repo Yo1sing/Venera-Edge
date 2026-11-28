@@ -21,9 +21,25 @@ import Foundation // 添加此行
           fatalError("rootViewController is not of type FlutterViewController")
     }
 
+    let supportsNativeNavigationDock: Bool
+    // UIKit uses the classic appearance in apps built with pre-iOS 26 SDKs.
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *), let registrar = registrar(forPlugin: "NativeNavigationDock") {
+      let factory = NativeNavigationDockFactory(messenger: registrar.messenger())
+      registrar.register(factory, withId: NativeNavigationDockFactory.viewType)
+      supportsNativeNavigationDock = true
+    } else {
+      supportsNativeNavigationDock = false
+    }
+    #else
+    supportsNativeNavigationDock = false
+    #endif
+
     let methodChannel = FlutterMethodChannel(name: "venera/method_channel", binaryMessenger: controller.binaryMessenger)
     methodChannel.setMethodCallHandler { (call, result) in
-      if call.method == "getProxy" {
+      if call.method == "supportsNativeNavigationDock" {
+        result(supportsNativeNavigationDock)
+      } else if call.method == "getProxy" {
         if let proxySettings = CFNetworkCopySystemProxySettings()?.takeUnretainedValue() as NSDictionary?,
           let dict = proxySettings.object(forKey: kCFNetworkProxiesHTTPProxy) as? NSDictionary,
           let host = dict.object(forKey: kCFNetworkProxiesHTTPProxy) as? String,

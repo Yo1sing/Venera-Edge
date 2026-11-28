@@ -103,12 +103,71 @@ class NaviPaneState extends State<NaviPane>
 
   static const _kTopBarHeight = 48.0;
 
-  double get bottomBarHeight => _floatingBottomBar
-      ? prism.NavigationDock.insetOf(context)
-      : _kBottomBarHeight + MediaQuery.paddingOf(context).bottom;
+  bool _requestedNativeDockSupport = false;
+  bool? _supportsNativeDock;
+  double _nativeDockContentHeight = 64;
+
+  double get bottomBarHeight {
+    if (!_floatingBottomBar) {
+      return _kBottomBarHeight + MediaQuery.paddingOf(context).bottom;
+    }
+    if (Theme.of(context).platform == TargetPlatform.iOS &&
+        _supportsNativeDock != false) {
+      return _nativeDockContentHeight +
+          MediaQuery.viewPaddingOf(context).bottom;
+    }
+    return prism.NavigationDock.insetOf(context);
+  }
 
   bool get _floatingBottomBar =>
       appdata.settings['bottomNavigationStyle'] == 'floating';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_requestedNativeDockSupport &&
+        Theme.of(context).platform == TargetPlatform.iOS) {
+      _requestedNativeDockSupport = true;
+      unawaited(_checkNativeDockSupport());
+    }
+  }
+
+  @override
+  void didUpdateWidget(NaviPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_supportsNativeDock == true &&
+        widget.paneItems != oldWidget.paneItems) {
+      mainViewUpdateHandler?.call();
+    }
+  }
+
+  Future<void> _checkNativeDockSupport() async {
+    const channel = MethodChannel('venera/method_channel');
+    var supported = false;
+    try {
+      supported =
+          await channel.invokeMethod<bool>('supportsNativeNavigationDock') ??
+          false;
+    } on MissingPluginException {
+      // Runners without the native dock keep using the Prism dock.
+    } on PlatformException {
+      // The capability is optional.
+    }
+    if (!mounted) return;
+    _supportsNativeDock = supported;
+    mainViewUpdateHandler?.call();
+  }
+
+  void _nativeDockUnavailable() {
+    _supportsNativeDock = false;
+    mainViewUpdateHandler?.call();
+  }
+
+  void _setNativeDockContentHeight(double height) {
+    if (height <= 0 || height == _nativeDockContentHeight) return;
+    _nativeDockContentHeight = height;
+    mainViewUpdateHandler?.call();
+  }
 
   void onNavigatorStateChange() {
     onRebuild(context);
@@ -620,12 +679,20 @@ class _NaviMainView extends StatefulWidget {
 class _NaviMainViewState extends State<_NaviMainView> {
   NaviPaneState get state => widget.state;
 
+  void _rebuild() => setState(() {});
+
   @override
   void initState() {
-    state.mainViewUpdateHandler = () {
-      setState(() {});
-    };
     super.initState();
+    state.mainViewUpdateHandler = _rebuild;
+  }
+
+  @override
+  void dispose() {
+    if (state.mainViewUpdateHandler == _rebuild) {
+      state.mainViewUpdateHandler = null;
+    }
+    super.dispose();
   }
 
   @override
@@ -637,6 +704,10 @@ class _NaviMainViewState extends State<_NaviMainView> {
       builder: (context, page) {
         final showBottomBar = state.controller.value < 2;
         final floating = showBottomBar && state._floatingBottomBar;
+        final theme = Theme.of(context);
+        final usePrismDock =
+            theme.platform != TargetPlatform.iOS ||
+            state._supportsNativeDock == false;
         final pageMedia = media.removePadding(removeTop: showBottomBar);
         return Column(
           children: [
@@ -684,22 +755,151 @@ class _NaviMainViewState extends State<_NaviMainView> {
                         child: state.buildBottom(),
                       ),
                     ),
-                  Positioned(
-                    key: const ValueKey('floatingNavigationDock'),
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
-                    child: prism.AnimatedVisibility.bottomNavigation(
-                      visible: floating,
-                      child: state._buildFloatingBottom(),
+                  if (usePrismDock)
+                    Positioned(
+                      key: const ValueKey('floatingNavigationDock'),
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: prism.AnimatedVisibility.bottomNavigation(
+                        visible: floating,
+                        child: state._buildFloatingBottom(),
+                      ),
+                    )
+                  else if (floating &&
+                      media.size.width <= changePoint &&
+                      state._supportsNativeDock == true)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: state.bottomBarHeight,
+                      child: _NativeNavigationDock(
+                        labels: [
+                          for (final item in state.widget.paneItems) item.label,
+                        ],
+                        selectedIndex: state.currentPage,
+                        brightness: theme.brightness,
+                        tintColor: theme.colorScheme.primary,
+                        bottomInset: media.viewPadding.bottom,
+                        onSelected: state.updatePage,
+                        onContentHeightChanged:
+                            state._setNativeDockContentHeight,
+                        onUnavailable: state._nativeDockUnavailable,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
           ],
         );
       },
+    );
+  }
+}
+
+class _NativeNavigationDock extends StatefulWidget {
+  const _NativeNavigationDock({
+    required this.labels,
+    required this.selectedIndex,
+    required this.brightness,
+    required this.tintColor,
+    required this.bottomInset,
+    required this.onSelected,
+    required this.onContentHeightChanged,
+    required this.onUnavailable,
+  });
+
+  static const viewType = 'venera/native_navigation_dock';
+  final List<String> labels;
+  final int selectedIndex;
+  final Brightness brightness;
+  final Color tintColor;
+  final double bottomInset;
+  final ValueChanged<int> onSelected;
+  final ValueChanged<double> onContentHeightChanged;
+  final VoidCallback onUnavailable;
+
+  Map<String, Object> get configuration => {
+    'labels': labels,
+    'selectedIndex': selectedIndex,
+    'brightness': brightness.name,
+    'tintColor': tintColor.toARGB32(),
+    'bottomInset': bottomInset,
+  };
+
+  @override
+  State<_NativeNavigationDock> createState() => _NativeNavigationDockState();
+}
+
+class _NativeNavigationDockState extends State<_NativeNavigationDock> {
+  MethodChannel? _channel;
+
+  void _viewCreated(int id) {
+    if (!mounted) return;
+    _channel?.setMethodCallHandler(null);
+    _channel = MethodChannel('${_NativeNavigationDock.viewType}/$id')
+      ..setMethodCallHandler(_handleCall);
+    // Request a fresh measurement after the Dart handler is listening.
+    unawaited(_update());
+  }
+
+  Future<void> _handleCall(MethodCall call) async {
+    if (!mounted) return;
+    switch (call.method) {
+      case 'select':
+        final index = call.arguments;
+        if (index is int && index >= 0 && index < widget.labels.length) {
+          widget.onSelected(index);
+        }
+      case 'heightChanged':
+        final height = call.arguments;
+        if (height is num && height.isFinite) {
+          widget.onContentHeightChanged(height.toDouble() - widget.bottomInset);
+        }
+    }
+  }
+
+  Future<void> _update() async {
+    final channel = _channel;
+    if (channel == null) return;
+    try {
+      await channel.invokeMethod<void>('update', widget.configuration);
+      return;
+    } on MissingPluginException {
+      // The platform view may have been disposed while this call was in flight.
+    } on PlatformException {
+      // Fall back if the active view cannot apply the navigation state.
+    }
+    if (mounted && identical(channel, _channel)) widget.onUnavailable();
+  }
+
+  @override
+  void didUpdateWidget(_NativeNavigationDock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selectedIndex != oldWidget.selectedIndex ||
+        widget.brightness != oldWidget.brightness ||
+        widget.tintColor != oldWidget.tintColor ||
+        widget.bottomInset != oldWidget.bottomInset ||
+        !widget.labels.isEqualTo(oldWidget.labels)) {
+      unawaited(_update());
+    }
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiKitView(
+      viewType: _NativeNavigationDock.viewType,
+      creationParams: widget.configuration,
+      creationParamsCodec: const StandardMessageCodec(),
+      onPlatformViewCreated: _viewCreated,
     );
   }
 }

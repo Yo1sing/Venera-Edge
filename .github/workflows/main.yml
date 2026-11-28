@@ -64,13 +64,12 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v3
+      - run: sudo xcode-select --switch /Applications/Xcode_26.3.app
       - uses: ./.github/actions/setup-libclang
       - uses: subosito/flutter-action@v2
         with:
           channel: "stable"
           flutter-version-file: pubspec.yaml
-          architecture: x64
-      - run: sudo xcode-select --switch /Applications/Xcode_16.4.app
       - run: flutter pub get
       - run: flutter build ios --release --no-codesign
       - run: |
