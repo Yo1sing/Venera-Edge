@@ -167,7 +167,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
     bool isSelected = widget.selectedImageFavorites[image] ?? false;
     int curPage = image.page;
     String pageText = curPage == firstPage
-        ? '@a Cover'.tlParams({"a": image.epName})
+        ? '@a Cover'.tlParams({"a": context.comicText(image.epName)})
         : curPage.toString();
 
     return InkWell(
@@ -230,7 +230,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
       children: [
         Expanded(
           child: Text(
-            widget.imageFavoritesComic.title,
+            context.comicText(widget.imageFavoritesComic.title),
             style: const TextStyle(
               fontWeight: FontWeight.w500,
               fontSize: 16.0,
@@ -282,9 +282,9 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
         if (tags.isNotEmpty)
           Expanded(
             child: Text(
-              tags
-                  .map((e) => enableTranslate ? e.translateTagsToCN : e)
-                  .join(" "),
+              context.comicText(
+                tags.map((e) => enableTranslate ? e.translateTagsToCN : e).join(" "),
+              ),
               textAlign: TextAlign.right,
               style: const TextStyle(
                 fontSize: 12.0,

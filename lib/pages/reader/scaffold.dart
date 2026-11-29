@@ -265,7 +265,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
               const SizedBox(width: 8),
               Expanded(
                 child: epName == null ? Text(
-                  context.reader.widget.name,
+                  context.comicText(context.reader.widget.name),
                   style: ts.s18,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -274,13 +274,13 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Text(
-                      context.reader.widget.name,
+                      context.comicText(context.reader.widget.name),
                       style: ts.s16,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      epName,
+                      context.comicText(epName),
                       style: ts.s12,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -799,6 +799,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           context.reader.chapter - 1,
         ) ??
         "E${context.reader.chapter}";
+    epName = context.comicText(epName);
     if (epName.length > 8) {
       epName = "${epName.substring(0, 8)}...";
     }

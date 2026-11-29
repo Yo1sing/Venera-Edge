@@ -23,6 +23,7 @@ import 'package:venera_edge/foundation/reader_orientation.dart';
 import 'package:venera_edge/network/app_dio.dart';
 import 'package:venera_edge/pages/reading_statistics_page.dart';
 import 'package:venera_edge/pages/settings/home_layout_page.dart';
+import 'package:venera_edge/pages/settings/theme_color_dialog.dart';
 import 'package:venera_edge/utils/data.dart';
 import 'package:venera_edge/utils/data_sync.dart';
 import 'package:venera_edge/utils/io.dart';

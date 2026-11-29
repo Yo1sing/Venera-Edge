@@ -197,7 +197,7 @@ class _ImageFavoritesPhotoViewState extends State<ImageFavoritesPhotoView> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  widget.comic.title,
+                  context.comicText(widget.comic.title),
                   style: TextStyle(fontSize: 18),
                 ),
               ),

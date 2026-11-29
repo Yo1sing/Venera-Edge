@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:venera_edge/foundation/comic_source/availability.dart';
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/translations.dart';
 
 String _status(SourceCheckManager checks, ComicSource source) {
@@ -109,7 +110,7 @@ class _SourceCheckDialogState extends State<_SourceCheckDialog> {
                       ],
                       if (!running && !cancelled && result != null) ...[
                         if (result.comic case final comic?)
-                          Text(comic.title.isEmpty ? comic.id : comic.title),
+                          Text(comic.title.isEmpty ? comic.id : context.comicText(comic.title)),
                         if (result.error case final error?)
                           SelectableText(error.tl),
                         if (result.previewBytes case final preview?)

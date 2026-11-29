@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/utils/opencc.dart';
 
 PageJumpTarget? authorSearchTarget(
   ComicSource source,
@@ -62,7 +63,7 @@ class ComicAuthorLink extends StatelessWidget {
         (source.searchPageData != null ||
             (namespace != null && source.handleClickTagEvent != null));
     return SelectableText(
-      subtitle,
+      context.comicText(subtitle),
       style: enabled
           ? (style ?? const TextStyle()).copyWith(
               color: Theme.of(context).colorScheme.primary,

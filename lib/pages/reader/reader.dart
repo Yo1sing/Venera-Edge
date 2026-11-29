@@ -42,6 +42,7 @@ import 'package:venera_edge/utils/data_sync.dart';
 import 'package:venera_edge/utils/ext.dart';
 import 'package:venera_edge/utils/file_type.dart';
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/reader_appearance.dart';
 import 'package:venera_edge/utils/reader_page_layout.dart';
 import 'package:venera_edge/utils/reader_spread_geometry.dart';

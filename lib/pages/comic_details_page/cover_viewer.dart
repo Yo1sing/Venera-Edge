@@ -92,7 +92,7 @@ class _CoverViewerState extends State<_CoverViewer> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  widget.title,
+                  context.comicText(widget.title),
                   style: const TextStyle(fontSize: 18),
                   overflow: TextOverflow.ellipsis,
                 ),

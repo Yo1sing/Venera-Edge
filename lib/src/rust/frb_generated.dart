@@ -84,7 +84,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.11.1';
 
   @override
-  int get rustContentHash => -1395384941;
+  int get rustContentHash => -46090285;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -114,9 +114,10 @@ abstract class RustLibApi extends BaseApi {
 
   Future<void> crateApiCacheCacheStorePrune({required CacheStore that});
 
-  Future<void> crateApiCacheCacheStoreSetLimit({
+  Future<void> crateApiCacheCacheStoreSetPolicy({
     required CacheStore that,
     required int megabytes,
+    required int retentionDays,
   });
 
   Future<int> crateApiCacheCacheStoreSize({required CacheStore that});
@@ -125,7 +126,7 @@ abstract class RustLibApi extends BaseApi {
     required CacheStore that,
     required String key,
     required List<int> data,
-    required int durationMs,
+    int? durationMs,
   });
 
   Future<void> crateApiComicQueueComicDownloadQueueAdd({
@@ -1578,9 +1579,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "CacheStore_prune", argNames: ["that"]);
 
   @override
-  Future<void> crateApiCacheCacheStoreSetLimit({
+  Future<void> crateApiCacheCacheStoreSetPolicy({
     required CacheStore that,
     required int megabytes,
+    required int retentionDays,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1590,7 +1592,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             that,
             serializer,
           );
-          sse_encode_u_32(megabytes, serializer);
+          sse_encode_CastedPrimitive_u_64(megabytes, serializer);
+          sse_encode_u_32(retentionDays, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1602,17 +1605,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeSuccessData: sse_decode_unit,
           decodeErrorData: sse_decode_AnyhowException,
         ),
-        constMeta: kCrateApiCacheCacheStoreSetLimitConstMeta,
-        argValues: [that, megabytes],
+        constMeta: kCrateApiCacheCacheStoreSetPolicyConstMeta,
+        argValues: [that, megabytes, retentionDays],
         apiImpl: this,
       ),
     );
   }
 
-  TaskConstMeta get kCrateApiCacheCacheStoreSetLimitConstMeta =>
+  TaskConstMeta get kCrateApiCacheCacheStoreSetPolicyConstMeta =>
       const TaskConstMeta(
-        debugName: "CacheStore_set_limit",
-        argNames: ["that", "megabytes"],
+        debugName: "CacheStore_set_policy",
+        argNames: ["that", "megabytes", "retentionDays"],
       );
 
   @override
@@ -1651,7 +1654,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required CacheStore that,
     required String key,
     required List<int> data,
-    required int durationMs,
+    int? durationMs,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1663,7 +1666,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(key, serializer);
           sse_encode_list_prim_u_8_loose(data, serializer);
-          sse_encode_CastedPrimitive_i_64(durationMs, serializer);
+          sse_encode_opt_CastedPrimitive_i_64(durationMs, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -14087,8 +14090,14 @@ class CacheStoreImpl extends RustOpaque implements CacheStore {
   Future<void> prune() =>
       RustLib.instance.api.crateApiCacheCacheStorePrune(that: this);
 
-  Future<void> setLimit({required int megabytes}) => RustLib.instance.api
-      .crateApiCacheCacheStoreSetLimit(that: this, megabytes: megabytes);
+  Future<void> setPolicy({
+    required int megabytes,
+    required int retentionDays,
+  }) => RustLib.instance.api.crateApiCacheCacheStoreSetPolicy(
+    that: this,
+    megabytes: megabytes,
+    retentionDays: retentionDays,
+  );
 
   Future<int> size() =>
       RustLib.instance.api.crateApiCacheCacheStoreSize(that: this);
@@ -14096,7 +14105,7 @@ class CacheStoreImpl extends RustOpaque implements CacheStore {
   Future<void> write({
     required String key,
     required List<int> data,
-    required int durationMs,
+    int? durationMs,
   }) => RustLib.instance.api.crateApiCacheCacheStoreWrite(
     that: this,
     key: key,

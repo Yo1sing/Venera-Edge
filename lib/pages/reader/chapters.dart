@@ -63,7 +63,7 @@ class _ChaptersViewState extends State<_ChaptersView>
   Widget _chapterRow(ChapterDirectoryGroup group, int row) {
     final number = group.numbers[row];
     return _ChapterListTile(
-      title: titles[number - 1],
+      title: context.comicText(titles[number - 1]),
       isDownloaded: downloaded.contains(ids[number - 1]),
       isActive: reader.chapter == number,
       onTap: () {
@@ -103,7 +103,9 @@ class _ChaptersViewState extends State<_ChaptersView>
         Appbar(title: Text('Chapters'.tl), actions: actions),
         AppTabBar(
           controller: tabs!,
-          tabs: [for (final group in groups) Tab(text: group.name)],
+          tabs: [
+            for (final group in groups) Tab(text: context.comicText(group.name!)),
+          ],
         ),
         Expanded(
           child: TabViewBody(

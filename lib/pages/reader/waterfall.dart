@@ -188,7 +188,9 @@ class _WaterfallModeState extends _ContinuousModeState {
           Flexible(
             flex: 3,
             child: Text(
-              title ?? 'Chapter @ep'.tlParams({'ep': chapter.number}),
+              title == null
+                  ? 'Chapter @ep'.tlParams({'ep': chapter.number})
+                  : context.comicText(title),
               textAlign: TextAlign.center,
             ),
           ),

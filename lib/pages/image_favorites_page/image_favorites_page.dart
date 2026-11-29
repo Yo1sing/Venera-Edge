@@ -20,6 +20,7 @@ import 'package:venera_edge/pages/reader/reader.dart';
 import 'package:venera_edge/utils/ext.dart';
 import 'package:venera_edge/utils/file_type.dart';
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/tags_translation.dart';
 import 'package:venera_edge/utils/translations.dart';
 

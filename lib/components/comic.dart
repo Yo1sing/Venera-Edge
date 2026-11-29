@@ -235,6 +235,13 @@ class ComicTile extends StatelessWidget {
     );
   }
 
+  String _displayDescription(BuildContext context) {
+    // Favorites and history use this slot for the source name or localized progress.
+    return comic is FavoriteItem || comic is History
+        ? comic.description
+        : context.comicText(comic.description);
+  }
+
   Widget _buildDetailedMode(BuildContext context) {
     return LayoutBuilder(builder: (context, constrains) {
       final height = constrains.maxHeight - 16;
@@ -283,7 +290,7 @@ class ComicTile extends StatelessWidget {
                       ? comic.title.replaceAll("\n", "")
                       : "[${comic.maxPage}P]${comic.title.replaceAll("\n", "")}",
                   subtitle: comic.subtitle ?? '',
-                  description: comic.description,
+                  description: _displayDescription(context),
                   badge: badge ?? comic.language,
                   tags: comic.tags,
                   maxLines: 2,
@@ -342,18 +349,17 @@ class ComicTile extends StatelessWidget {
                     Align(
                       alignment: Alignment.bottomRight,
                       child: (() {
-                        final subtitle =
-                            comic.subtitle?.replaceAll('\n', '').trim();
-                        final text = comic.description.isNotEmpty
-                            ? comic.description.split('|').join('\n')
-                            : (subtitle?.isNotEmpty == true ? subtitle : null);
+                        final subtitle = comic.subtitle?.replaceAll('\n', '').trim() ?? '';
+                        final text = comic.description.isEmpty
+                            ? context.comicText(subtitle)
+                            : _displayDescription(context).split('|').join('\n');
                         final fortSize = constraints.maxWidth < 80
                             ? 8.0
                             : constraints.maxWidth < 150
                                 ? 10.0
                                 : 12.0;
 
-                        if (text == null) {
+                        if (text.isEmpty) {
                           return const SizedBox();
                         }
 
@@ -404,7 +410,7 @@ class ComicTile extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
                 child: Text(
-                  comic.title.replaceAll('\n', ''),
+                  context.comicText(comic.title.replaceAll('\n', '')),
                   maxLines: 1,
                   overflow: TextOverflow.clip,
                   style: const TextStyle(
@@ -492,9 +498,11 @@ class ComicTile extends StatelessWidget {
                   children: [
                     for (var word in all)
                       OptionChip(
-                        text: (comic.tags?.contains(word) ?? false)
-                            ? word.translateTagIfNeed
-                            : word,
+                        text: context.comicText(
+                          (comic.tags?.contains(word) ?? false)
+                              ? word.translateTagIfNeed
+                              : word,
+                        ),
                         isSelected: words.contains(word),
                         onTap: () {
                           setState(() {
@@ -556,19 +564,17 @@ class _ComicDescription extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (tags != null) {
-      tags!.removeWhere((element) => element.removeAllBlank == "");
-      for (var s in tags!) {
-        s = s.replaceAll("\n", " ");
-      }
-    }
+    final visibleTags = [
+      for (final tag in tags ?? const <String>[])
+        if (tag.removeAllBlank.isNotEmpty) tag.replaceAll('\n', ' '),
+    ];
     var enableTranslate =
         App.locale.languageCode == 'zh' && this.enableTranslate;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         Text(
-          title.trim(),
+          context.comicText(title.trim()),
           style: const TextStyle(
             fontWeight: FontWeight.w500,
             fontSize: 14.0,
@@ -579,7 +585,7 @@ class _ComicDescription extends StatelessWidget {
         ),
         if (subtitle != "")
           Text(
-            subtitle,
+            context.comicText(subtitle),
             style: TextStyle(
                 fontSize: 10.0,
                 color: context.colorScheme.onSurface.toOpacity(0.7)),
@@ -588,7 +594,7 @@ class _ComicDescription extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         const SizedBox(height: 4),
-        if (tags != null && tags!.isNotEmpty)
+        if (visibleTags.isNotEmpty)
           Expanded(
             child: LayoutBuilder(builder: (context, constraints) {
               if (constraints.maxHeight < 22) {
@@ -607,7 +613,7 @@ class _ComicDescription extends StatelessWidget {
                   spacing: 4,
                   runSpacing: 3,
                   children: [
-                    for (var s in tags!)
+                    for (var s in visibleTags)
                       Container(
                         height: 21,
                         padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -623,9 +629,11 @@ class _ComicDescription extends StatelessWidget {
                         child: Center(
                           widthFactor: 1,
                           child: Text(
-                            enableTranslate
-                                ? TagsTranslation.translateTag(s)
-                                : s.split(':').last,
+                            context.comicText(
+                              enableTranslate
+                                  ? TagsTranslation.translateTag(s)
+                                  : s.split(':').last,
+                            ),
                             style: const TextStyle(fontSize: 12),
                             softWrap: true,
                             overflow: TextOverflow.ellipsis,
@@ -653,7 +661,7 @@ class _ComicDescription extends StatelessWidget {
                     style: const TextStyle(
                       fontSize: 12.0,
                     ),
-                    maxLines: (tags == null || tags!.isEmpty) ? 3 : 2,
+                    maxLines: visibleTags.isEmpty ? 3 : 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
@@ -1737,7 +1745,7 @@ class SimpleComicTile extends StatelessWidget {
             width: coverHeight * 92 / 136,
             child: Center(
               child: Text(
-                comic.title.replaceAll('\n', ''),
+                context.comicText(comic.title.replaceAll('\n', '')),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

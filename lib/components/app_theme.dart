@@ -17,27 +17,43 @@ class AppTheme {
   late final ThemeData material = _materialTheme();
   static const blue = Color(0xFF007AFF);
   static const accents = {
-    'blue': blue,
-    'purple': Color(0xFFCB30E0),
-    'pink': Color(0xFFFF2D55),
     'red': Color(0xFFFF383C),
-    'orange': Color(0xFFFF8D28),
-    'yellow': Color(0xFFFFCC00),
+    'pink': Color(0xFFFF2D55),
+    'purple': Color(0xFFCB30E0),
+    'deepPurple': Colors.deepPurple,
+    'indigo': Colors.indigo,
+    'blue': blue,
+    'lightBlue': Colors.lightBlue,
+    'cyan': Colors.cyan,
+    'teal': Colors.teal,
     'green': Color(0xFF34C759),
+    'lightGreen': Colors.lightGreen,
+    'lime': Colors.lime,
+    'yellow': Color(0xFFFFCC00),
+    'amber': Colors.amber,
+    'orange': Color(0xFFFF8D28),
+    'deepOrange': Colors.deepOrange,
+    'brown': Colors.brown,
+    'blueGrey': Colors.blueGrey,
     'gray': Color(0xFF8E8E93),
   };
   static final _cache = <Brightness, ({Object inputs, AppTheme theme})>{};
 
+  static Color customColor(int? value) =>
+      value != null && value >= 0 && value <= 0xffffffff
+      ? Color(value | 0xff000000)
+      : blue;
+
   static Color seedOf(
     BuildContext context,
     String color,
-    Brightness brightness,
-  ) {
-    return (color == 'system'
-            ? SystemAccent.of(context, brightness)
-            : accents[color]) ??
-        blue;
-  }
+    Brightness brightness, {
+    int? custom,
+  }) => switch (color) {
+    'system' => SystemAccent.of(context, brightness) ?? blue,
+    'custom' => customColor(custom),
+    _ => accents[color] ?? blue,
+  };
 
   static AppTheme resolve({
     required Color seed,

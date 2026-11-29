@@ -7,13 +7,19 @@ fn dictionaries() -> &'static Dictionaries {
     DICTIONARIES.get_or_init(|| {
         let mut simplified = HashMap::new();
         let mut traditional = HashMap::new();
+        let basic_han = '\u{4e00}'..='\u{9fff}';
         for line in include_str!("../../assets/opencc.txt").lines() {
             let chars: Vec<char> = line.chars().collect();
             if line.starts_with('#') || chars.len() != 2 {
                 continue;
             }
             simplified.insert(chars[0], chars[1]);
-            traditional.insert(chars[1], chars[0]);
+            // Several simplified variants share one traditional character.
+            // Prefer the basic Han form (開 → 开) over an extension such as 𫔭.
+            let preferred = traditional.entry(chars[1]).or_insert(chars[0]);
+            if basic_han.contains(&chars[0]) || !basic_han.contains(preferred) {
+                *preferred = chars[0];
+            }
         }
         (simplified, traditional)
     })
@@ -46,5 +52,14 @@ mod tests {
         assert!(!contains("abc😀", false));
         assert!(contains("漫画", false));
         assert!(contains("漫畫", true));
+    }
+
+    #[test]
+    fn reverse_conversion_prefers_common_forms_over_rare_variants() {
+        assert_eq!(
+            convert("開門買書、戰鬥、計劃", true),
+            "开门买书、战斗、计划"
+        );
+        assert_eq!(convert("𫔭𧹒㓰", false), "開買劃");
     }
 }

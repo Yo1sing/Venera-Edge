@@ -5,6 +5,7 @@ import 'package:venera_edge/foundation/image_provider/cached_image.dart';
 import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/network/download.dart';
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/translations.dart';
 
 class DownloadingPage extends StatefulWidget {
@@ -207,7 +208,7 @@ class _DownloadTaskTileState extends State<_DownloadTaskTile> {
                   children: [
                     Expanded(
                       child: Text(
-                        widget.task.title,
+                        context.comicText(widget.task.title),
                         style: Theme.of(context).textTheme.bodyMedium,
                         maxLines: 2,
                       ),

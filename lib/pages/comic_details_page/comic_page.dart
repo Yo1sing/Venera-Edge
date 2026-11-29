@@ -26,6 +26,7 @@ import 'package:venera_edge/pages/favorites/favorites_page.dart';
 import 'package:venera_edge/pages/reader/reader.dart';
 import 'package:venera_edge/utils/file_type.dart';
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/tags_translation.dart';
 import 'package:venera_edge/utils/translations.dart';
 import 'dart:math' as math;
@@ -295,7 +296,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
       title: AnimatedOpacity(
         opacity: showAppbarTitle ? 1.0 : 0.0,
         duration: const Duration(milliseconds: 200),
-        child: Text(comic.title),
+        child: Text(context.comicText(comic.title)),
       ),
       actions: [
         IconButton(
@@ -349,7 +350,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SelectableText(comic.title, style: ts.s18),
+                SelectableText(context.comicText(comic.title), style: ts.s18),
                 if (comic.subTitle != null)
                   ComicAuthorLink(
                     comic: comic,
@@ -489,9 +490,11 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
                         } catch (e) {
                           // ignore
                         }
-                        text = groupName == null
-                            ? "${"Last Reading".tl}: $epName P$page"
-                            : "${"Last Reading".tl}: $groupName $epName P$page";
+                        final chapterLabel = context.comicText(epName);
+                        final location = groupName == null
+                            ? chapterLabel
+                            : '${context.comicText(groupName)} $chapterLabel';
+                        text = "${"Last Reading".tl}: $location P$page";
                       } else {
                         text = "${"Last Reading".tl}: P$page";
                       }
@@ -518,7 +521,9 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
           ListTile(title: Text("Description".tl)),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SelectableText(comic.description!).fixWidth(double.infinity),
+            child: SelectableText(
+              context.comicText(comic.description!),
+            ).fixWidth(double.infinity),
           ),
           const SizedBox(height: 16),
           const Divider(),
@@ -538,12 +543,19 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
 
     Widget buildTag({
       required String text,
+      bool isComicText = false,
       VoidCallback? onTap,
       bool isTitle = false,
     }) {
       final color = isTitle ? context.colorScheme.primaryContainer : Theme.of(context).cardColor;
-      final label = Text(text, style: TextStyle(color: isTitle
-          ? context.colorScheme.onPrimaryContainer : context.colorScheme.onSurface));
+      final label = Text(
+        isComicText ? context.comicText(text) : text,
+        style: TextStyle(
+          color: isTitle
+              ? context.colorScheme.onPrimaryContainer
+              : context.colorScheme.onSurface,
+        ),
+      );
 
       final borderRadius = BorderRadius.circular(12);
 
@@ -636,9 +648,14 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
             buildWrap(
               children: [
                 if (e.value.isNotEmpty)
-                  buildTag(text: e.key.ts(comicSource.key), isTitle: true),
+                  buildTag(
+                    text: e.key.ts(comicSource.key),
+                    isTitle: true,
+                    isComicText: true,
+                  ),
                 for (var tag in e.value)
                   buildTag(
+                    isComicText: true,
                     text: enableTranslation
                         ? TagsTranslation.translationTagWithNamespace(
                             tag,
@@ -653,7 +670,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
             buildWrap(
               children: [
                 buildTag(text: 'Uploader'.tl, isTitle: true),
-                buildTag(text: comic.uploader!),
+                buildTag(text: comic.uploader!, isComicText: true),
               ],
             ),
           if (comic.uploadTime != null)
@@ -873,7 +890,7 @@ class _SelectDownloadChapterState extends State<_SelectDownloadChapter> {
               itemCount: widget.eps.length,
               itemBuilder: (context, i) {
                 return CheckboxListTile(
-                  title: Text(widget.eps[i]),
+                  title: Text(context.comicText(widget.eps[i])),
                   value:
                       selected.contains(i) || widget.downloadedEps.contains(i),
                   onChanged: widget.downloadedEps.contains(i)
@@ -996,7 +1013,7 @@ class _ComicPageLoadingPlaceHolder extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (title != null)
-                      Text(title ?? "", style: ts.s18)
+                      Text(context.comicText(title!), style: ts.s18)
                     else
                       buildContainer(200, 25),
                     const SizedBox(height: 8),

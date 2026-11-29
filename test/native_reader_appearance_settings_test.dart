@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:prism_ui/color.dart' as prism;
+import 'package:venera_edge/components/app_theme.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/pages/settings/settings_page.dart';
@@ -40,6 +42,97 @@ void main() {
     RustLib.dispose();
     await root.delete(recursive: true);
   });
+
+  testWidgets(
+    'custom, preset and system accents persist across settings reload',
+    (tester) async {
+      const size = Size(800, 1200);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(tester.view.reset);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        const MaterialApp(
+          localizationsDelegates: [PrismLocalizations.delegate],
+          home: Scaffold(body: AppearanceSettings()),
+        ),
+      );
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+
+      final custom = find.widgetWithText(ListTile, 'Custom theme color');
+      final field = find.byType(TextField);
+      final apply = find.widgetWithText(FilledButton, 'Apply');
+      final slider = find.byType(Slider);
+      await tap(custom);
+      await tester.enterText(field, '#XYZ');
+      await tester.pump();
+      expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+      await tester.enterText(field, ' #aB1256 ');
+      await tester.pump();
+      expect(tester.widgetList<Slider>(slider).map((item) => item.value), [
+        171,
+        18,
+        86,
+      ]);
+      tester.widget<Slider>(slider.at(1)).onChanged!(52);
+      await tester.pump();
+      expect(tester.widget<TextField>(field).controller!.text, '#AB3456');
+      await tap(apply);
+      await appdata.flushSaves();
+      Future<Map<String, dynamic>> savedSettings() async => jsonDecode(
+        await backend.loadAppData(directory: root.path),
+      )['settings'];
+      var saved = await savedSettings();
+      expect(saved['color'], 'custom');
+      expect(saved['customThemeColor'], 0xffab3456);
+      final context = tester.element(custom);
+      for (final brightness in Brightness.values) {
+        final theme = AppTheme.resolve(
+          seed: AppTheme.seedOf(
+            context,
+            saved['color'],
+            brightness,
+            custom: saved['customThemeColor'],
+          ),
+          brightness: brightness,
+          locales: const [Locale('en')],
+        );
+        final expected = prism.seededColorScheme(
+          seedColor: const Color(0xffab3456),
+          brightness: brightness,
+          style: prism.ColorStyle.vivid,
+        );
+        expect(theme.prismTheme.colorScheme.primary, expected.primary);
+        expect(theme.material.colorScheme.primary, expected.primary);
+      }
+      await tap(custom);
+      await tester.enterText(field, '000000');
+      await tap(find.widgetWithText(TextButton, 'Cancel'));
+      expect(appdata.settings['customThemeColor'], 0xffab3456);
+      for (final (label, key) in [
+        ('Deep purple', 'deepPurple'),
+        ('Gray', 'gray'),
+      ]) {
+        await tap(
+          find.byWidgetPredicate(
+            (widget) => widget is Tooltip && widget.message == label,
+          ),
+        );
+        expect(appdata.settings['color'], key);
+      }
+      await tap(find.widgetWithText(ListTile, 'System accent color'));
+      await appdata.flushSaves();
+      saved = await savedSettings();
+      expect(saved['color'], 'system');
+      expect(saved['customThemeColor'], 0xffab3456);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('scoped margin editor and WebDAV preference persist', (
     tester,

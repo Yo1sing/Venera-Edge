@@ -10,6 +10,7 @@ import 'package:venera_edge/pages/downloading_page.dart';
 import 'package:venera_edge/pages/favorites/favorites_page.dart';
 import 'package:venera_edge/pages/local_chapter_picker.dart';
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/translations.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
@@ -215,7 +216,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
       'Reorder categories'.tl,
       folders,
       (f) => f.id,
-      (f) => f.name,
+      (context, f) => f.name,
     );
     if (!mounted || ordered == null) return;
     changeLibrary(
@@ -229,7 +230,7 @@ class _LocalComicsPageState extends State<LocalComicsPage> {
       'Reorder comics'.tl,
       comics,
       comicKey,
-      (c) => c.title,
+      (context, c) => context.comicText(c.title),
     );
     if (!mounted || ordered == null) return;
     changeLibrary(() {
@@ -685,7 +686,7 @@ Future<List<T>?> _chooseOrder<T>(
   String title,
   List<T> original,
   Object Function(T) key,
-  String Function(T) label,
+  String Function(BuildContext, T) label,
 ) {
   final items = List.of(original);
   return showDialog<List<T>>(
@@ -704,7 +705,7 @@ Future<List<T>?> _chooseOrder<T>(
             itemBuilder: (context, index) => ListTile(
               key: ValueKey(key(items[index])),
               title: Text(
-                label(items[index]),
+                label(context, items[index]),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),

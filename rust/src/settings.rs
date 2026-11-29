@@ -30,9 +30,18 @@ fn read_optional(path: &Path) -> Result<Option<Value>> {
     }
 }
 
+fn read_app_data(directory: &str) -> Result<Value> {
+    Ok(read_optional(&Path::new(directory).join("appdata.json"))?.unwrap_or(Value::Null))
+}
+
+pub(crate) fn load_global_settings(directory: &str) -> Result<Value> {
+    Ok(crate::settings_edits::normalize(
+        &read_app_data(directory)?["settings"],
+    ))
+}
+
 pub fn load(directory: &str) -> Result<Value> {
-    let data =
-        read_optional(&Path::new(directory).join("appdata.json"))?.unwrap_or_else(|| json!({}));
+    let data = read_app_data(directory)?;
     let mut settings = crate::settings_edits::normalize(&data["settings"]);
     if settings["deviceId"].as_str().unwrap_or_default().is_empty() {
         settings["deviceId"] = uuid::Uuid::new_v4().to_string().into();
@@ -60,6 +69,9 @@ fn excluded(settings: &Value) -> HashSet<String> {
         .chain(DEVICE_ONLY.iter().copied())
         .map(str::to_owned)
         .collect();
+    if fields.contains("color") {
+        fields.insert("customThemeColor".to_owned());
+    }
     if [
         "comicSourceLibraries",
         "comicSourceListUrl",
@@ -348,6 +360,7 @@ mod tests {
         let directory = temp.path().to_str().unwrap();
         let initial = load(directory)?;
         assert_eq!(initial["settings"]["color"], "blue");
+        assert_eq!(initial["settings"]["customThemeColor"], 0xff2196f3_u32);
         assert_eq!(initial["settings"]["colorStyle"], "vivid");
         assert_eq!(initial["settings"]["pureBlack"], false);
 
@@ -356,16 +369,65 @@ mod tests {
             ("yellow", "tinted"),
             ("gray", "soft"),
             ("green", "monochrome"),
+            ("deepPurple", "vivid"),
+            ("blueGrey", "soft"),
+            ("custom", "tinted"),
         ] {
-            let settings = json!({"color": color, "colorStyle": style, "pureBlack": true});
+            let settings = json!({"color": color, "customThemeColor": 0xff012345_u32, "colorStyle": style, "pureBlack": true});
             save(
                 directory,
                 json!({"settings": settings, "searchHistory": []}),
             )?;
             let saved = load(directory)?;
-            for key in ["color", "colorStyle", "pureBlack"] {
+            for key in ["color", "customThemeColor", "colorStyle", "pureBlack"] {
                 assert_eq!(saved["settings"][key], settings[key]);
             }
+        }
+        for invalid in [
+            json!(-1),
+            json!(0x100000000_u64),
+            json!("#abcdef"),
+            json!(1.5),
+        ] {
+            assert!(!crate::settings_edits::valid("customThemeColor", &invalid));
+            let restored = merge(
+                initial.clone(),
+                json!({"settings": {"customThemeColor": invalid}}),
+            )?;
+            assert_eq!(restored["settings"]["customThemeColor"], 0xff2196f3_u32);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn comic_text_and_cache_retention_settings_survive_restore() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = temp.path().to_str().unwrap();
+        let initial = load(directory)?;
+        assert_eq!(initial["settings"]["convertTraditionalToSimplified"], false);
+        assert_eq!(initial["settings"]["cacheRetentionDays"], 7);
+
+        for days in [1, 3, 7, 30, 0] {
+            let edits = json!([
+                {"scope":"global","key":"cacheRetentionDays","change":{"action":"set","value":days}},
+                {"scope":"global","key":"convertTraditionalToSimplified","change":{"action":"set","value":true}}
+            ]);
+            edit(directory, serde_json::from_value(edits)?)?;
+            let saved = load(directory)?;
+            assert_eq!(saved["settings"]["cacheRetentionDays"], days);
+            assert_eq!(saved["settings"]["convertTraditionalToSimplified"], true);
+            let restored = merge(initial.clone(), sync_snapshot(saved))?;
+            assert_eq!(restored["settings"]["cacheRetentionDays"], days);
+            assert_eq!(restored["settings"]["convertTraditionalToSimplified"], true);
+        }
+        let saved = load(directory)?;
+        for invalid in [json!(-1), json!(2), json!(7.5), json!("7")] {
+            let incoming = json!({"settings":{
+                "cacheRetentionDays":invalid, "convertTraditionalToSimplified":"false"
+            }});
+            let merged = merge(saved.clone(), incoming)?;
+            assert_eq!(merged["settings"]["cacheRetentionDays"], 0);
+            assert_eq!(merged["settings"]["convertTraditionalToSimplified"], true);
         }
         Ok(())
     }
@@ -376,11 +438,18 @@ mod tests {
         let directory = temp.path().to_str().unwrap();
         let loaded = load(directory)?;
         assert!(!loaded["settings"]["deviceId"].as_str().unwrap().is_empty());
-        let local = json!({"settings":{"proxy":"local","deviceId":"device","theme_mode":"dark","disableSyncFields":"language, color","language":"zh-CN"},"searchHistory":["one"]});
+        let local = json!({"settings":{"proxy":"local","deviceId":"device","theme_mode":"dark","disableSyncFields":"language, color","language":"zh-CN","color":"custom","customThemeColor":0xff123456_u32},"searchHistory":["one"]});
         save(directory, local.clone())?;
         save(directory, local.clone())?;
         let sync = read_optional(&temp.path().join("syncdata.json"))?.unwrap();
-        for key in ["language", "proxy", "deviceId", "disableSyncFields"] {
+        for key in [
+            "language",
+            "proxy",
+            "deviceId",
+            "disableSyncFields",
+            "color",
+            "customThemeColor",
+        ] {
             assert!(
                 sync["settings"].get(key).is_none(),
                 "{key} must not be uploaded"
@@ -389,10 +458,12 @@ mod tests {
         assert_eq!(sync["settings"]["theme_mode"], "dark");
         let result = merge(
             local,
-            json!({"settings":{"proxy":"remote","deviceId":"other","language":"en-US","theme_mode":"light"},"searchHistory":["two"]}),
+            json!({"settings":{"proxy":"remote","deviceId":"other","language":"en-US","theme_mode":"light","color":"system","customThemeColor":0xff654321_u32},"searchHistory":["two"]}),
         )?;
         assert_eq!(result["settings"]["proxy"], "local");
         assert_eq!(result["settings"]["language"], "zh-CN");
+        assert_eq!(result["settings"]["color"], "custom");
+        assert_eq!(result["settings"]["customThemeColor"], 0xff123456_u32);
         assert_eq!(result["settings"]["theme_mode"], "light");
         assert_eq!(load(directory)?["settings"]["deviceId"], "device");
         Ok(())

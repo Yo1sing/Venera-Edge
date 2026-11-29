@@ -42,6 +42,7 @@ import 'package:venera_edge/pages/local_chapter_picker.dart' show showLocalComic
 import 'package:venera_edge/pages/favorites/favorites_page.dart';
 import 'package:venera_edge/utils/ext.dart';
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/tags_translation.dart';
 import 'package:venera_edge/utils/translations.dart';
 import 'choice_dropdown.dart';

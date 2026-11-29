@@ -26,6 +26,7 @@ import 'package:venera_edge/pages/reading_statistics_page.dart';
 import 'package:venera_edge/pages/search_page.dart';
 import 'package:venera_edge/utils/data_sync.dart';
 import 'package:venera_edge/utils/import_comic.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/tags_translation.dart';
 import 'package:venera_edge/utils/translations.dart';
 
@@ -1275,7 +1276,7 @@ class __ChartLineState extends State<_ChartLine>
             widget.onTap?.call(widget.text);
           },
           child: Text(
-            text,
+            context.comicText(text),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           )

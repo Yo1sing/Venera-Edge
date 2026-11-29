@@ -14,7 +14,7 @@ impl CacheStore {
         })
     }
 
-    pub fn write(&self, key: String, data: Vec<u8>, duration_ms: i64) -> Result<()> {
+    pub fn write(&self, key: String, data: Vec<u8>, duration_ms: Option<i64>) -> Result<()> {
         self.inner
             .lock()
             .map_err(|_| anyhow!("cache lock poisoned"))?
@@ -49,13 +49,11 @@ impl CacheStore {
             .prune()
     }
 
-    pub fn set_limit(&self, megabytes: u32) -> Result<()> {
-        let mut cache = self
-            .inner
+    pub fn set_policy(&self, megabytes: u64, retention_days: u32) -> Result<()> {
+        self.inner
             .lock()
-            .map_err(|_| anyhow!("cache lock poisoned"))?;
-        cache.limit = u64::from(megabytes) * 1024 * 1024;
-        cache.prune()
+            .map_err(|_| anyhow!("cache lock poisoned"))?
+            .set_policy(megabytes, u64::from(retention_days))
     }
 
     pub fn size(&self) -> Result<u64> {

@@ -24,13 +24,13 @@ abstract class CacheStore implements RustOpaqueInterface {
 
   Future<void> prune();
 
-  Future<void> setLimit({required int megabytes});
+  Future<void> setPolicy({required int megabytes, required int retentionDays});
 
   Future<int> size();
 
   Future<void> write({
     required String key,
     required List<int> data,
-    required int durationMs,
+    int? durationMs,
   });
 }

@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:venera_edge/src/rust/api/cache.dart';
 import 'app.dart';
+import 'appdata.dart';
 import 'log.dart';
 
 /// UI adapter. Rust owns cache files, expiry, eviction and the SQLite index.
@@ -13,8 +14,12 @@ class CacheManager {
   factory CacheManager() => instance ??= CacheManager._create();
 
   late final Future<CacheStore> _store;
-  int _currentSize = 0;
-  int get currentSize => _currentSize;
+  final _size = ValueNotifier(0);
+  int get currentSize => _size.value;
+  ValueListenable<int> get sizeListenable => _size;
+  bool _watchingSettings = false;
+  (int, int, DateTime)? _scheduledPolicy;
+  Future<void> _maintenance = Future.value();
 
   CacheManager._create() {
     _store = CacheStore.open(dataPath: App.dataPath, cachePath: App.cachePath);
@@ -30,21 +35,39 @@ class CacheManager {
   }
 
   Future<void> _refreshSize() async {
-    _currentSize = await (await _store).size();
+    _size.value = await (await _store).size();
   }
 
-  void setLimitSize(int size) {
-    _runAndLog(() async {
-      await (await _store).setLimit(megabytes: size);
-      await _refreshSize();
-    }());
+  void startMaintenance() {
+    if (!_watchingSettings) {
+      _watchingSettings = true;
+      appdata.settings.addListener(maintain);
+    }
+    maintain();
   }
 
-  Future<void> writeCache(
-    String key,
-    List<int> data, [
-    int duration = 7 * 24 * 60 * 60 * 1000,
-  ]) async {
+  /// Check on startup, resume and hourly; revisit the index once per local
+  /// day, or immediately when either stored policy changes (including sync).
+  void maintain() {
+    final now = DateTime.now();
+    final limit = appdata.settings['cacheSize'] as int;
+    final days = appdata.settings['cacheRetentionDays'] as int;
+    final request = (limit, days, DateTime(now.year, now.month, now.day));
+    if (_scheduledPolicy == request) return;
+    _scheduledPolicy = request;
+    _maintenance = _maintenance
+        .then((_) async {
+          if (_scheduledPolicy != request) return;
+          await (await _store).setPolicy(megabytes: limit, retentionDays: days);
+          await _refreshSize();
+        })
+        .catchError((Object error, StackTrace stack) {
+          if (_scheduledPolicy == request) _scheduledPolicy = null;
+          Log.error('Cache maintenance', error, stack);
+        });
+  }
+
+  Future<void> writeCache(String key, List<int> data, [int? duration]) async {
     await (await _store).write(
       key: key,
       data: data is Uint8List ? data : Uint8List.fromList(data),

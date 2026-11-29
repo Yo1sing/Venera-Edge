@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:venera_edge/components/components.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/reading_statistics.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/translations.dart';
 
 enum _StatisticsSort { recent, duration, name }
@@ -49,7 +50,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
       context: context,
       title: 'Delete statistics'.tl,
       content: "Delete reading statistics for '@n'?".tlParams({
-        'n': item.title,
+        'n': context.comicText(item.title),
       }),
       confirmText: 'Delete',
       btnColor: Theme.of(context).colorScheme.error,
@@ -284,12 +285,12 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                     ),
                   ),
                   title: Text(
-                    item.title,
+                    context.comicText(item.title),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   subtitle: Text(
-                    item.author.isEmpty ? item.day : item.author,
+                    item.author.isEmpty ? item.day : context.comicText(item.author),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

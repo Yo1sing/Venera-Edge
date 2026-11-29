@@ -65,7 +65,10 @@ class _AppSettingsState extends State<AppSettings> {
         ).toSliver(),
         ListTile(
           title: Text("Cache Size".tl),
-          subtitle: Text(bytesToReadableString(CacheManager().currentSize)),
+          subtitle: ValueListenableBuilder<int>(
+            valueListenable: CacheManager().sizeListenable,
+            builder: (_, size, _) => Text(bytesToReadableString(size)),
+          ),
         ).toSliver(),
         _CallbackSetting(
           title: "Clear Cache".tl,
@@ -95,13 +98,13 @@ class _AppSettingsState extends State<AppSettings> {
                 appdata.settings['cacheSize'] = int.parse(value);
                 appdata.saveData();
                 setState(() {});
-                CacheManager().setLimitSize(appdata.settings['cacheSize']);
                 return null;
               },
             );
           },
           actionTitle: 'Set'.tl,
         ).toSliver(),
+        const CacheRetentionSetting().toSliver(),
         _CallbackSetting(
           title: "Export App Data".tl,
           callback: () async {
@@ -167,6 +170,10 @@ class _AppSettingsState extends State<AppSettings> {
           onChanged: () {
             App.forceRebuild();
           },
+        ).toSliver(),
+        _SwitchSetting(
+          title: 'Convert Traditional Chinese to Simplified'.tl,
+          settingKey: 'convertTraditionalToSimplified',
         ).toSliver(),
         if (!App.isLinux)
           _SwitchSetting(
@@ -334,6 +341,34 @@ class _LogsPageState extends State<LogsPage> {
   void saveLog(String log) async {
     saveFile(data: utf8.encode(log), filename: 'log.txt');
   }
+}
+
+class CacheRetentionSetting extends StatelessWidget {
+  const CacheRetentionSetting({super.key});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: appdata.settings,
+    builder: (context, _) => ListTile(
+      title: Text('Keep unused cache'.tl),
+      subtitle: Text(
+        'Opening a cached image restarts its timer. With Never selected, only the size limit applies. Downloads and local comics are kept.'.tl,
+      ),
+      trailing: ChoiceDropdown<int>(
+        value: appdata.settings['cacheRetentionDays'] as int,
+        options: {
+          1: '1 day'.tl,
+          for (final days in [3, 7, 30])
+            days: '@days days'.tlParams({'days': days}),
+          0: 'Never'.tl,
+        },
+        onChanged: (days) {
+          appdata.settings['cacheRetentionDays'] = days;
+          appdata.saveData();
+        },
+      ),
+    ),
+  );
 }
 
 class _WebdavSetting extends StatefulWidget {

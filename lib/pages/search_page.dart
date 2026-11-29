@@ -14,6 +14,7 @@ import 'package:venera_edge/pages/search_result_page.dart';
 import 'package:venera_edge/pages/settings/settings_page.dart';
 import 'package:venera_edge/utils/app_links.dart';
 import 'package:venera_edge/utils/ext.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/search_options.dart';
 import 'package:venera_edge/utils/tags_translation.dart';
 import 'package:venera_edge/utils/translations.dart';
@@ -472,7 +473,7 @@ class _SearchPageState extends State<SearchPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Expanded(
-              child: Text(value.left),
+              child: Text(context.comicText(value.left)),
             ),
             if (!showMethod)
               const SizedBox(
@@ -480,7 +481,7 @@ class _SearchPageState extends State<SearchPage> {
               ),
             if (!showMethod && showTranslation)
               Text(
-                subTitle,
+                context.comicText(subTitle),
                 style: TextStyle(
                   fontSize: 14,
                   color: Theme.of(context).colorScheme.outline,
@@ -488,7 +489,9 @@ class _SearchPageState extends State<SearchPage> {
               )
           ],
         ),
-        subtitle: (showMethod && showTranslation) ? Text(subTitle) : null,
+        subtitle: (showMethod && showTranslation)
+            ? Text(context.comicText(subTitle))
+            : null,
         trailing: Text(
           value.right.name,
           style: const TextStyle(fontSize: 13),

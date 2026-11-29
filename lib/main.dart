@@ -6,11 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/color.dart' as prism;
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/foundation/cache_manager.dart';
 import 'package:venera_edge/foundation/source_update_service.dart';
 import 'package:venera_edge/pages/auth_page.dart';
 import 'package:venera_edge/pages/main_page.dart';
 import 'package:venera_edge/utils/app_links.dart';
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/prism_localizations.dart';
 import 'package:venera_edge/utils/data_sync.dart';
 import 'package:window_manager/window_manager.dart';
@@ -76,14 +78,15 @@ class MyApp extends StatefulWidget {
 }
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
-  (String, String, String, bool) get _themeSettings => (
+  (String, int?, String, String, bool) get _themeSettings => (
     appdata.settings['color'],
+    appdata.settings['customThemeColor'],
     appdata.settings['colorStyle'],
     appdata.settings['theme_mode'],
     appdata.settings['pureBlack'],
   );
-  late (String, String, String, bool) _lastThemeSettings;
-  late final Timer _sourceUpdateTimer;
+  late (String, int?, String, String, bool) _lastThemeSettings;
+  late final Timer _maintenanceTimer;
   late bool _needsInitialAuth;
   bool _showingAuthRoute = false;
 
@@ -113,8 +116,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     WidgetsBinding.instance.addObserver(this);
     checkUpdates();
-    _sourceUpdateTimer = Timer.periodic(const Duration(hours: 1), (_) {
+    _maintenanceTimer = Timer.periodic(const Duration(hours: 1), (_) {
       unawaited(SourceUpdateService.instance.checkWhenDue());
+      CacheManager.instance?.maintain();
     });
     super.initState();
   }
@@ -122,7 +126,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     setAppLinkNavigationReady(false);
-    _sourceUpdateTimer.cancel();
+    _maintenanceTimer.cancel();
     WidgetsBinding.instance.removeObserver(this);
     appdata.settings.removeListener(_updateTheme);
     super.dispose();
@@ -135,6 +139,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     _updateLinkReadiness();
     if (state == AppLifecycleState.resumed) {
       unawaited(SourceUpdateService.instance.checkWhenDue());
+      CacheManager.instance?.maintain();
     }
     if (!App.isMobile || !appdata.settings['authorizationRequired']) {
       return;
@@ -214,10 +219,10 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
       'en-US' => const Locale('en'),
       _ => null,
     };
-    final (color, style, mode, pureBlack) = _lastThemeSettings;
+    final (color, custom, style, mode, pureBlack) = _lastThemeSettings;
     AppTheme theme(Brightness brightness) {
       return AppTheme.resolve(
-        seed: AppTheme.seedOf(context, color, brightness),
+        seed: AppTheme.seedOf(context, color, brightness, custom: custom),
         brightness: brightness,
         locales: [
           if (locale != null) locale,
@@ -282,7 +287,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
             );
           }
 
-          widget = OverlayWidget(widget);
+          widget = ComicTextDisplay(child: OverlayWidget(widget));
           if (App.isDesktop) {
             widget = Shortcuts(
               shortcuts: {

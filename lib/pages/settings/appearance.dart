@@ -85,6 +85,17 @@ class AppearanceSettings extends StatelessWidget {
                           ],
                         ),
                       ),
+                      ListTile(
+                        leading: CircleAvatar(
+                          radius: 16,
+                          backgroundColor: _customColor,
+                        ),
+                        title: Text('Custom theme color'.tl),
+                        subtitle: Text(themeColorHex(_customColor)),
+                        selected: appdata.settings['color'] == 'custom',
+                        trailing: const Icon(Icons.edit_outlined),
+                        onTap: () => _editCustomColor(context),
+                      ),
                       SelectSetting(
                         title: "Color Style".tl,
                         settingKey: "colorStyle",
@@ -115,6 +126,20 @@ class AppearanceSettings extends StatelessWidget {
       ),
     );
   }
+
+  Color get _customColor =>
+      AppTheme.customColor(appdata.settings['customThemeColor']);
+
+  Future<void> _editCustomColor(BuildContext context) async {
+    final color = await showDialog<Color>(
+      context: context,
+      builder: (_) => ThemeColorDialog(initialColor: _customColor),
+    );
+    if (color == null || !context.mounted) return;
+    appdata.settings['customThemeColor'] = color.toARGB32();
+    appdata.settings['color'] = 'custom';
+    await appdata.saveData();
+  }
 }
 
 Future<void> _selectThemeColor(String name) async {
@@ -132,7 +157,11 @@ class _AccentSwatch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final selected = appdata.settings['color'] == name;
-    final label = (name[0].toUpperCase() + name.substring(1)).tl;
+    final words = name.replaceAllMapped(
+      RegExp('[A-Z]'),
+      (match) => ' ${match[0]!.toLowerCase()}',
+    );
+    final label = (words[0].toUpperCase() + words.substring(1)).tl;
     final checkColor =
         ThemeData.estimateBrightnessForColor(color) == Brightness.dark
         ? Colors.white

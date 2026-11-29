@@ -61,7 +61,10 @@ class _ComicChaptersState extends State<_ComicChapters> {
                   child: AppTabBar(
                     withUnderLine: false,
                     controller: tabs,
-                    tabs: [for (final item in groups) Tab(text: item.name)],
+                    tabs: [
+                      for (final item in groups)
+                        Tab(text: context.comicText(item.name!)),
+                    ],
                   ),
                 ),
                 const SliverPadding(padding: EdgeInsets.only(top: 8)),
@@ -93,7 +96,7 @@ class _ComicChaptersState extends State<_ComicChapters> {
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           child: Center(
                             child: Text(
-                              titles[number - 1],
+                              context.comicText(titles[number - 1]),
                               maxLines: 1,
                               textAlign: TextAlign.center,
                               overflow: TextOverflow.ellipsis,

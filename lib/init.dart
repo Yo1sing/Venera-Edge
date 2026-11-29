@@ -55,7 +55,7 @@ Future<void> init() async {
   } catch (e, s) {
     Log.error("init", "$e\n$s");
   }
-  CacheManager().setLimitSize(appdata.settings['cacheSize']);
+  CacheManager().startMaintenance();
   if (App.isAndroid) {
     handleTextShare();
     try {

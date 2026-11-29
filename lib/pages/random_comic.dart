@@ -6,6 +6,7 @@ import 'package:venera_edge/foundation/favorites.dart';
 import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/foundation/random_comic_picker.dart';
 import 'package:venera_edge/pages/comic_details_page/comic_page.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/translations.dart';
 
 class RandomComicCard extends StatelessWidget {
@@ -191,7 +192,7 @@ class _RandomComicDialogState extends State<_RandomComicDialog> {
             Padding(
               padding: const EdgeInsets.only(top: 16),
               child: Text(
-                result?.title ?? message!,
+                result == null ? message! : context.comicText(result!.title),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),

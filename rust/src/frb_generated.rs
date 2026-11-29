@@ -52,7 +52,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1395384941;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -46090285;
 
 // Section: executor
 
@@ -305,7 +305,7 @@ fn wire__crate__api__cache__CacheStore_prune_impl(
         },
     )
 }
-fn wire__crate__api__cache__CacheStore_set_limit_impl(
+fn wire__crate__api__cache__CacheStore_set_policy_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -313,7 +313,7 @@ fn wire__crate__api__cache__CacheStore_set_limit_impl(
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
-            debug_name: "CacheStore_set_limit",
+            debug_name: "CacheStore_set_policy",
             port: Some(port_),
             mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
         },
@@ -330,7 +330,8 @@ fn wire__crate__api__cache__CacheStore_set_limit_impl(
             let api_that = <RustOpaqueMoi<
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<CacheStore>,
             >>::sse_decode(&mut deserializer);
-            let api_megabytes = <u32>::sse_decode(&mut deserializer);
+            let api_megabytes = <u64>::sse_decode(&mut deserializer);
+            let api_retention_days = <u32>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -349,9 +350,10 @@ fn wire__crate__api__cache__CacheStore_set_limit_impl(
                             }
                         }
                         let api_that_guard = api_that_guard.unwrap();
-                        let output_ok = crate::api::cache::CacheStore::set_limit(
+                        let output_ok = crate::api::cache::CacheStore::set_policy(
                             &*api_that_guard,
                             api_megabytes,
+                            api_retention_days,
                         )?;
                         Ok(output_ok)
                     })(),
@@ -438,7 +440,7 @@ fn wire__crate__api__cache__CacheStore_write_impl(
             >>::sse_decode(&mut deserializer);
             let api_key = <String>::sse_decode(&mut deserializer);
             let api_data = <Vec<u8>>::sse_decode(&mut deserializer);
-            let api_duration_ms = <i64>::sse_decode(&mut deserializer);
+            let api_duration_ms = <Option<i64>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -12994,7 +12996,7 @@ fn pde_ffi_dispatcher_primary_impl(
         3 => wire__crate__api__cache__CacheStore_find_impl(port, ptr, rust_vec_len, data_len),
         4 => wire__crate__api__cache__CacheStore_open_impl(port, ptr, rust_vec_len, data_len),
         5 => wire__crate__api__cache__CacheStore_prune_impl(port, ptr, rust_vec_len, data_len),
-        6 => wire__crate__api__cache__CacheStore_set_limit_impl(port, ptr, rust_vec_len, data_len),
+        6 => wire__crate__api__cache__CacheStore_set_policy_impl(port, ptr, rust_vec_len, data_len),
         7 => wire__crate__api__cache__CacheStore_size_impl(port, ptr, rust_vec_len, data_len),
         8 => wire__crate__api__cache__CacheStore_write_impl(port, ptr, rust_vec_len, data_len),
         9 => wire__crate__api__comic_queue__ComicDownloadQueue_add_impl(

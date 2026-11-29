@@ -97,7 +97,7 @@ class _ChapterCommentsPageState extends State<ChapterCommentsPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text("Chapter Comments".tl, style: ts.s18),
-            Text(widget.chapterTitle, style: ts.s12),
+            Text(context.comicText(widget.chapterTitle), style: ts.s12),
           ],
         ),
         style: AppbarStyle.shadow,
@@ -720,7 +720,7 @@ class _EmbeddedChapterCommentsPageState
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text("Chapter Comments".tl, style: ts.s18),
-                Text(widget.chapterTitle, style: ts.s12),
+                Text(context.comicText(widget.chapterTitle), style: ts.s12),
               ],
             ),
           ),

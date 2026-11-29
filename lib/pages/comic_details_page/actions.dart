@@ -202,8 +202,8 @@ abstract mixin class _ComicPageActions {
                             for (int i = 0; i < archives!.length; i++)
                               RadioListTile<int>(
                                 value: i,
-                                title: Text(archives![i].title),
-                                subtitle: Text(archives![i].description),
+                                title: Text(context.comicText(archives![i].title)),
+                                subtitle: Text(context.comicText(archives![i].description)),
                               )
                         ],
                       )

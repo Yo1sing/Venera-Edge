@@ -4,6 +4,7 @@ import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/pages/comic_details_page/comic_page.dart';
+import 'package:venera_edge/utils/opencc.dart';
 import 'package:venera_edge/utils/translations.dart';
 
 Future<void> showLocalComicDetails(
@@ -17,13 +18,13 @@ Future<void> showLocalComicDetails(
   await showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text(comic.title),
+      title: Text(context.comicText(comic.title)),
       content: SingleChildScrollView(
         child: SelectableText(
           [
-            comic.subtitle,
-            comic.description,
-            comic.tags.join(', '),
+            context.comicText(comic.subtitle),
+            context.comicText(comic.description),
+            context.comicText(comic.tags.join(', ')),
             comic.baseDir,
           ].where((value) => value.isNotEmpty).join('\n\n'),
         ),
@@ -61,7 +62,7 @@ Future<void> showLocalChapterPicker(BuildContext context, LocalComic comic) {
         return SimpleDialog(
           title: Row(
             children: [
-              Expanded(child: Text(comic.title)),
+              Expanded(child: Text(dialogContext.comicText(comic.title))),
               if (available.isNotEmpty)
                 ChapterOrderControls(
                   comicId: comic.id,
@@ -99,13 +100,13 @@ Future<void> showLocalChapterPicker(BuildContext context, LocalComic comic) {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
                   child: Text(
-                    group.name!,
+                    dialogContext.comicText(group.name!),
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
                 ),
               for (final number in group.numbers)
                 SimpleDialogOption(
-                  child: Text(available[number]!.title),
+                  child: Text(dialogContext.comicText(available[number]!.title)),
                   onPressed: () {
                     Navigator.pop(dialogContext);
                     comic.read(
