@@ -8,6 +8,7 @@ import 'package:venera_edge/foundation/script_bridge.dart';
 import 'package:venera_edge/src/rust/frb_generated.dart';
 import 'package:venera_edge/src/rust/api/script.dart' as scripts;
 import 'package:venera_edge/src/rust/api/media.dart' as media;
+import 'package:venera_edge/src/rust/api/cache.dart' as cache;
 import 'package:venera_edge/src/rust/api/archive.dart' as archives;
 import 'package:venera_edge/src/rust/api/comic_queue.dart' as downloads;
 import 'package:venera_edge/src/rust/api/local.dart' as local;
@@ -625,8 +626,22 @@ void main() {
       final bytes = await File('assets/app_icon.png').readAsBytes();
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       var requests = 0;
+      var refreshRequests = 0;
+      final oldRequested = Completer<void>();
+      final releaseOld = Completer<void>();
       final subscription = server.listen((request) async {
         requests++;
+        if (request.uri.path == '/refresh') {
+          final version = ++refreshRequests;
+          if (version == 1) {
+            oldRequested.complete();
+            await releaseOld.future;
+          }
+          if (version == 3) request.response.statusCode = 404;
+          request.response.add([version]);
+          await request.response.close();
+          return;
+        }
         if (request.uri.path == '/slow') {
           await Future<void>.delayed(const Duration(seconds: 1));
         }
@@ -667,7 +682,65 @@ void main() {
         final event = await slow.next().timeout(const Duration(seconds: 2));
         expect(event!.error, contains('cancelled'));
         slow.dispose();
+
+        final page = jsonEncode({
+          'kind': 'reader',
+          'image': '$url/refresh',
+          'comic': 'comic',
+          'chapter': 'chapter',
+          'page': 1,
+        });
+        Future<void> refresh() => media.invalidateViewImage(
+          dataPath: directory.path,
+          cachePath: directory.path,
+          requestJson: page,
+        );
+        Future<media.ImageTransfer> view() => media.ImageTransfer.startView(
+          runtime: runtime,
+          dataPath: directory.path,
+          cachePath: directory.path,
+          localPath: directory.path,
+          requestJson: page,
+        );
+        // Keep an old prefetch alive until the replacement view has finished.
+        final stale = read(await transfer('refresh'));
+        await oldRequested.future.timeout(const Duration(seconds: 3));
+        await refresh();
+        expect(await read(await view()), [2]);
+        releaseOld.complete();
+        expect(await stale, [1]);
+        final store = await cache.CacheStore.open(
+          dataPath: directory.path,
+          cachePath: directory.path,
+        );
+        try {
+          final cached = await store.find(
+            key: '$url/refresh@null@comic@chapter',
+          );
+          expect(await File(cached!).readAsBytes(), [2]);
+        } finally {
+          store.dispose();
+        }
+        expect(await read(await view()), [2]);
+        expect(refreshRequests, 2);
+        // A reload must bypass even a just-completed HTTP response.
+        await refresh();
+        final failed = await view();
+        try {
+          media.ImageProgress? result;
+          do {
+            result = await failed.next();
+          } while (result != null &&
+              result.error == null &&
+              result.bytes == null);
+          expect(result?.error, contains('404'));
+        } finally {
+          failed.dispose();
+        }
+        await refresh();
+        expect(await read(await view()), [4]);
       } finally {
+        if (!releaseOld.isCompleted) releaseOld.complete();
         runtime.close();
         runtime.dispose();
         await subscription.cancel();

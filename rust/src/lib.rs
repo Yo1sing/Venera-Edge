@@ -25,6 +25,7 @@ mod text;
 
 mod archives;
 mod atomic_file;
+mod avif;
 mod backup;
 mod backup_storage;
 mod books;

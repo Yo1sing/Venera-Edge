@@ -10,7 +10,7 @@ use std::{
 };
 
 const MAX_PIXELS: u64 = 100_000_000;
-fn dimensions(w: u32, h: u32) -> Result<()> {
+pub(crate) fn dimensions(w: u32, h: u32) -> Result<()> {
     ensure!(
         w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS,
         "Invalid or oversized image dimensions"
@@ -18,6 +18,9 @@ fn dimensions(w: u32, h: u32) -> Result<()> {
     Ok(())
 }
 pub fn decode(data: &[u8]) -> Result<DynamicImage> {
+    if crate::avif::is_avif(data) {
+        return Ok(DynamicImage::ImageRgba8(crate::avif::first_frame(data)?));
+    }
     let mut reader = image::ImageReader::new(Cursor::new(data)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MAX_PIXELS * 4);

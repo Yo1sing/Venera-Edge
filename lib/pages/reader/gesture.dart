@@ -333,12 +333,15 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
   Object? get key => "reader_gesture";
 
   void copyImage(Offset location) async {
-    var controller = reader._imageViewController;
-    var image = await controller!.getImageByOffset(location);
-    if (image != null) {
-      writeImageToClipboard(image);
-    } else {
-      context.showMessage(message: "No Image");
+    try {
+      final image = await reader._imageViewController?.getImageByOffset(location);
+      if (image != null) {
+        await writeImageToClipboard(image);
+      } else if (mounted) {
+        context.showMessage(message: "No Image");
+      }
+    } catch (error) {
+      if (mounted) context.showMessage(message: error.toString());
     }
   }
 

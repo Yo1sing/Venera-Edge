@@ -279,6 +279,13 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
                     onPressed: openChapterComments,
                   ),
                 ),
+              IconButton(
+                tooltip: 'Reload'.tl,
+                icon: const Icon(Icons.refresh),
+                onPressed: context.reader.isLoading || context.reader.isOnChapterCommentsPage
+                    ? null
+                    : context.reader.reloadVisibleImages,
+              ),
               Tooltip(
                 message: "Settings".tl,
                 child: IconButton(
@@ -306,26 +313,34 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
 
   void addImageFavorite() async {
     try {
-      if (context.reader.images![0].contains('file://')) {
-        showToast(
-          message: "Local comic collection is not supported at present".tl,
-          context: context,
-        );
+      final reader = context.reader;
+      final images = reader.images;
+      if (images == null || images.isEmpty || reader.isOnChapterCommentsPage) {
         return;
       }
-      String id = context.reader.cid;
-      int ep = context.reader.chapter;
-      String eid = context.reader.eid;
-      String title = context.reader.history!.title;
-      String subTitle = context.reader.history!.subtitle;
-      int maxPage = context.reader.images!.length;
-      int? page = await selectImage();
-      if (page == null) return;
-      page += 1;
-      String sourceKey = context.reader.type.sourceKey;
-      String imageKey = context.reader.images![page - 1];
-      List<String> tags = context.reader.widget.tags;
-      String author = context.reader.widget.author;
+      final ep = reader.chapter;
+      final index = await selectImage();
+      if (!mounted ||
+          index == null ||
+          reader.chapter != ep ||
+          !identical(reader.images, images) ||
+          index < 0 ||
+          index >= images.length) {
+        return;
+      }
+      final page = index + 1;
+      final id = reader.cid;
+      final eid = reader.eid;
+      final sourceKey = reader.type.sourceKey;
+      final title = reader.history!.title;
+      final subTitle = reader.history!.subtitle;
+      final maxPage = images.length;
+      // Local paths change when a library moves. Rust resolves these pages by
+      // source, comic, chapter ID and the one-based source page.
+      String keyFor(int i) => images[i].startsWith('file://') ? '' : images[i];
+      final imageKey = keyFor(index);
+      final tags = reader.widget.tags;
+      final author = reader.widget.author;
 
       var epName =
           context.reader.widget.chapters?.titles.elementAtOrNull(
@@ -334,7 +349,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           "E${context.reader.chapter}";
       var translatedTags = tags.map((e) => e.translateTagsToCN).toList();
 
-      if (isLiked()) {
+      if (ImageFavoriteManager().has(id, sourceKey, eid, page, ep)) {
         if (page == firstPage) {
           showToast(
             message: "The cover cannot be uncollected here".tl,
@@ -386,7 +401,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
             var copy = imageFavorite.copyWith(
               page: firstPage,
               isAutoFavorite: true,
-              imageKey: context.reader.images![0],
+              imageKey: keyFor(0),
             );
             // 不是第一页的话, 自动塞一个封面进去
             imageFavoritesEp = ImageFavoritesEp(
@@ -410,7 +425,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           if (imageFavoritesEp.eid != eid) {
             // 空字符串说明是从pica导入的, 那我们就手动刷一遍保证一致
             if (imageFavoritesEp.eid == "") {
-              imageFavoritesEp.eid == eid;
+              imageFavoritesEp.eid = eid;
             } else {
               // 避免多章节漫画源的章节顺序发生变化, 如果情况比较多, 做一个以eid为准更新ep的功能
               showToast(
@@ -1006,42 +1021,19 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   ///
   /// The return value is the index of the selected image.
   Future<int?> selectImage() async {
-    var reader = context.reader;
-    var imageViewController = context.reader._imageViewController;
-
-    bool needsSelection = false;
-    int? singleImageIndex;
-
-    if (imageViewController is _GalleryModeState) {
-      var range = imageViewController.getCurrentPageImageRange();
-      if (range != null) {
-        var (startIndex, endIndex) = range;
-        int actualImageCount = endIndex - startIndex;
-        if (actualImageCount == 1) {
-          needsSelection = false;
-          singleImageIndex = startIndex;
-        } else {
-          needsSelection = true;
-        }
-      }
-    } else if (imageViewController is _ContinuousModeState) {
-      needsSelection = false;
-      singleImageIndex = reader.page - 1;
+    final reader = context.reader;
+    final controller = reader._imageViewController;
+    if (controller is _ContinuousModeState) return reader.page - 1;
+    if (controller is! _GalleryModeState) return null;
+    final range = controller.getCurrentPageImageRange();
+    if (range == null) return null;
+    final (start, end) = range;
+    if (end - start == 1) return start;
+    final location = await _showSelectImageOverlay();
+    if (!mounted || location == null || reader._imageViewController != controller) {
+      return null;
     }
-
-    if (!needsSelection && singleImageIndex != null) {
-      return singleImageIndex;
-    } else {
-      var location = await _showSelectImageOverlay();
-      if (location == null) {
-        return null;
-      }
-      var imageKey = imageViewController!.getImageKeyByOffset(location);
-      if (imageKey == null) {
-        return null;
-      }
-      return reader.images!.indexOf(imageKey);
-    }
+    return controller.imageIndexAt(location);
   }
 
   /// Returns the selected image data with its chapter and index.

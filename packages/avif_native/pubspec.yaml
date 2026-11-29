@@ -1,0 +1,22 @@
+name: avif_native
+description: Vendored avif_native with reproducible 16 KB aligned Android decoders.
+version: 0.1.1
+repository: https://github.com/Zhangw1998/avif_native
+issue_tracker: https://github.com/Zhangw1998/avif_native/issues
+
+environment:
+  sdk: ^3.10.0
+
+dependencies:
+  code_assets: ^2.2.0
+  crypto: ^3.0.7
+  ffi: ^2.1.4
+  hooks: ^2.2.0
+
+publish_to: none
+
+flutter:
+  licenses:
+    - LICENSES/libavif.txt
+    - LICENSES/dav1d.txt
+    - LICENSES/libaom.txt

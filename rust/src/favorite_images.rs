@@ -57,10 +57,6 @@ fn legacy_hash(key: &str) -> String {
     format!("{:x}", md5::compute(bytes))
 }
 
-fn is_saf(path: &str) -> bool {
-    path.starts_with("android://")
-}
-
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("Missing favorite cache directory")?;
     std::fs::create_dir_all(parent)?;
@@ -144,7 +140,7 @@ pub(crate) fn start(
 }
 
 async fn local(
-    engine: &Engine,
+    engine: &Arc<Engine>,
     data_path: &str,
     root: &str,
     comic_type: i32,
@@ -159,52 +155,26 @@ async fn local(
     let Some(comic) = comic else {
         return Ok(None);
     };
-    let directory = if comic.directory.contains(['/', '\\']) {
-        comic.directory
-    } else {
-        format!(
-            "{}/{directory}",
-            root.trim_end_matches(['/', '\\']),
-            directory = comic.directory
-        )
-    };
-    let directory = if comic.chapters.is_null() {
-        directory
-    } else {
-        if !crate::local::chapter_ids(&comic.chapters).contains(&favorite.eid) {
-            return Ok(None);
-        }
-        format!(
-            "{}/{}",
-            directory.trim_end_matches(['/', '\\']),
-            if comic_type == 0 && crate::archives::safe_relative(&favorite.eid).is_ok() {
-                favorite.eid.clone()
-            } else {
-                crate::api::local::chapter_directory_name(favorite.eid.clone())
-            }
-        )
-    };
+    if comic.is_missing {
+        return Ok(None);
+    }
+    let chapter = (!comic.chapters.is_null()).then_some(favorite.eid.as_str());
+    if chapter.is_some()
+        && (!comic.downloaded_chapters.contains(&favorite.eid)
+            || !crate::local::chapter_ids(&comic.chapters).contains(&favorite.eid))
+    {
+        return Ok(None);
+    }
     let result = async {
-        let paths = if is_saf(&directory) {
-            let value = engine
-                .request_platform(
-                    json!({"method":"imageFavoriteFile", "operation":"list", "path":directory}),
-                )
-                .await?;
-            crate::api::local::sort_comic_images(serde_json::from_value(value)?)
-        } else {
-            crate::api::local::list_comic_images(directory)?
-        };
+        let files = crate::local_operations::Files::new(engine.clone());
+        let base = crate::local_operations::resolve(root, &comic.directory)?;
+        let paths = crate::local_operations::chapter_images(&files, &comic, &base, chapter).await?;
         let Some(path) = paths.get((favorite.page - 1) as usize) else {
             return Ok(None);
         };
         let path = path.strip_prefix("file://").unwrap_or(path);
-        if is_saf(path) {
-            let value = engine
-                .request_platform(
-                    json!({"method":"imageFavoriteFile", "operation":"read", "path":path}),
-                )
-                .await?;
+        if crate::local_operations::saf(path) {
+            let value = files.platform("read", path, None).await?;
             return Ok(Some(crate::script_crypto::bytes(&value)?));
         }
         read(Path::new(path))

@@ -68,7 +68,7 @@ class _ImageFavoritesPhotoViewState extends State<ImageFavoritesPhotoView> {
         });
       },
       heroAttributes: PhotoViewHeroAttributes(
-        tag: "${image.sourceKey}${image.ep}${image.page}",
+        tag: image,
       ),
     );
   }
@@ -233,19 +233,7 @@ class _ImageFavoritesPhotoViewState extends State<ImageFavoritesPhotoView> {
         MenuEntry(
           icon: Icons.menu_book_outlined,
           text: "Read".tl,
-          onClick: () async {
-            var comic = widget.comic;
-            var ep = images[currentPage].ep;
-            var page = images[currentPage].page;
-            App.rootContext.to(
-              () => ReaderWithLoading(
-                id: comic.id,
-                sourceKey: comic.sourceKey,
-                initialEp: ep,
-                initialPage: page,
-              )
-            );
-          },
+          onClick: () => _readFavoriteImage(images[currentPage]),
         ),
       ],
     );

@@ -398,7 +398,7 @@ pub(crate) async fn refresh_lock(data_path: &str) -> tokio::sync::OwnedMutexGuar
     crate::http_policy::serial(&format!("local-refresh:{data_path}")).await
 }
 
-async fn chapter_images(
+pub(crate) async fn chapter_images(
     files: &Files,
     comic: &LocalComic,
     base: &str,

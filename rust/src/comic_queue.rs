@@ -994,6 +994,9 @@ async fn evaluate_with_retry(
     unreachable!()
 }
 fn extension(bytes: &[u8]) -> &'static str {
+    if crate::avif::is_avif(bytes) {
+        return "avif";
+    }
     match image::guess_format(bytes) {
         Ok(image::ImageFormat::Jpeg) => "jpg",
         Ok(image::ImageFormat::Gif) => "gif",

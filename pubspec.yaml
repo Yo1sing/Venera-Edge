@@ -20,6 +20,9 @@ dependencies:
   flutter_rust_bridge: 2.11.1
   venera_backend:
     path: rust_builder
+  avif_native:
+    path: packages/avif_native
+  archive: any
   path_provider: any
   intl: any
   window_manager: ^0.5.1
@@ -75,7 +78,6 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^5.0.0
   flutter_to_arch: ^1.0.1
-  archive: any
 
 flutter:
   uses-material-design: true

@@ -405,5 +405,5 @@ pub(crate) fn invalidate(data: &str, cache: &str, view: &View) -> Result<()> {
     crate::cache::shared(data, cache)?
         .lock()
         .map_err(|_| anyhow::anyhow!("Cache poisoned"))?
-        .delete(&key)
+        .invalidate_image(&key)
 }

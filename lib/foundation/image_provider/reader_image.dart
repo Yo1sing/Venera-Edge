@@ -49,6 +49,25 @@ class ReaderImageProvider extends BaseImageProvider<ReaderImageProvider> {
   @override
   Future<void> invalidateCache() => ImageDownloader.invalidateView(_request);
 
+  // All pages and processor variants of this source image share its disk entry.
+  @override
+  Object get cacheIdentity => (imageKey, sourceKey, cid, eid);
+
+  Future<void> refresh() async {
+    // Gallery and continuous layouts cache different decoded sizes of the same page.
+    final alternate = ReaderImageProvider(
+      imageKey,
+      sourceKey,
+      cid,
+      eid,
+      page,
+      enableResize: !enableResize,
+    );
+    supersedeLoad();
+    await invalidateCache();
+    await Future.wait([evict(), alternate.evict()]);
+  }
+
   @override
   Future<ReaderImageProvider> obtainKey(ImageConfiguration configuration) =>
       SynchronousFuture(this);

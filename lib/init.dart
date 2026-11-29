@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:venera_edge/src/rust/frb_generated.dart';
+import 'package:venera_edge/foundation/rust_backend.dart';
 
 import 'package:display_mode/display_mode.dart';
 import 'package:flutter/foundation.dart';
@@ -35,7 +35,7 @@ extension _FutureInit<T> on Future<T> {
 }
 
 Future<void> init() async {
-  await RustLib.init();
+  await initRustBackend();
   await App.init().wait();
   await SingleInstanceCookieJar.createInstance();
   try {

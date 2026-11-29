@@ -175,6 +175,27 @@ class _ReaderState extends State<Reader>
   @override
   int get maxPage => imageLayout.pageCount;
 
+  Future<void> reloadVisibleImages() async {
+    final states = switch (_imageViewController) {
+      _GalleryModeState view => view.imageStates,
+      _ContinuousModeState view => view.imageStates,
+      _ => <State<ComicImage>>{},
+    };
+    final viewport = context.findRenderObject();
+    if (viewport is! RenderBox || !viewport.hasSize) return;
+    final reloads = <Future<void>>[];
+    for (final state in states.whereType<_ComicImageState>()) {
+      if (!state.mounted) continue;
+      final image = state.context.findRenderObject();
+      if (image is! RenderBox || !image.attached || !image.hasSize) continue;
+      final bounds = MatrixUtils.transformRect(
+        image.getTransformTo(viewport), image.paintBounds,
+      );
+      if (viewport.paintBounds.overlaps(bounds)) reloads.add(state.reload());
+    }
+    await Future.wait(reloads);
+  }
+
   ({int count, bool cover, bool spread}) _layoutSettings = (
     count: 1,
     cover: false,
@@ -1090,5 +1111,4 @@ abstract interface class _ImageViewController {
 
   Future<Uint8List?> getImageByOffset(Offset offset);
 
-  String? getImageKeyByOffset(Offset offset);
 }

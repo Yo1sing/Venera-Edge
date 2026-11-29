@@ -8,11 +8,14 @@ import 'package:venera_edge/components/components.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
+import 'package:venera_edge/foundation/comic_type.dart';
 import 'package:venera_edge/foundation/consts.dart';
 import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/foundation/image_provider/image_favorites_provider.dart';
+import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/pages/comic_details_page/comic_page.dart';
 import 'package:venera_edge/pages/image_favorites_page/type.dart';
+import 'package:venera_edge/pages/local_chapter_picker.dart';
 import 'package:venera_edge/pages/reader/reader.dart';
 import 'package:venera_edge/utils/ext.dart';
 import 'package:venera_edge/utils/file_type.dart';
@@ -23,6 +26,16 @@ import 'package:venera_edge/utils/translations.dart';
 part "image_favorites_item.dart";
 
 part "image_favorites_photo_view.dart";
+
+void _readFavoriteImage(ImageFavorite image) {
+  App.rootContext.to(() => ReaderWithLoading(
+    id: image.id,
+    sourceKey: image.sourceKey,
+    initialChapterId: image.eid,
+    initialEp: image.ep,
+    initialPage: image.page,
+  ));
+}
 
 class ImageFavoritesPage extends StatefulWidget {
   const ImageFavoritesPage({super.key, this.initialKeyword});
@@ -280,6 +293,7 @@ class _ImageFavoritesPageState extends State<ImageFavoritesPage> {
           delegate: SliverChildBuilderDelegate(
             (context, index) {
               return _ImageFavoritesItem(
+                key: PageStorageKey((comics[index].sourceKey, comics[index].id)),
                 imageFavoritesComic: comics[index],
                 selectedImageFavorites: selectedImageFavorites,
                 addSelected: addSelected,

@@ -188,6 +188,32 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      Future<void> refreshInPlace(ScrollPosition scroll) async {
+        final offset = scroll.pixels;
+        final chapter = reader().chapter;
+        final page = reader().page;
+        final frames = find.descendant(
+          of: find.byType(ComicImage),
+          matching: find.byType(RawImage),
+        );
+        final viewport = tester.getRect(list);
+        final visible = frames.evaluate().firstWhere(
+          (item) => viewport.overlaps(
+            tester.getRect(find.byElementPredicate((e) => identical(e, item))),
+          ),
+        );
+        final before = (visible.widget as RawImage).image;
+        await reader().reloadVisibleImages();
+        await until('refreshed frame at the same offset', () {
+          if (!visible.mounted) return false;
+          final after = (visible.widget as RawImage).image;
+          return after != null && !identical(after, before);
+        });
+        expect(position(), same(scroll));
+        expect(scroll.pixels, closeTo(offset, 1));
+        expect((reader().chapter, reader().page), (chapter, page));
+      }
+
       await open('continuousTopToBottom', 2);
       reader().onUp();
       await loaded(1);
@@ -210,6 +236,7 @@ void main() {
       final start = vertical.pixels;
       await edgeTap(const Alignment(0, .9));
       expect(vertical.pixels - start, closeTo(step, 1));
+      await refreshInPlace(vertical);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pumpAndSettle();
       expect(vertical.pixels - start, closeTo(2 * step, 1));
@@ -266,6 +293,7 @@ void main() {
         waterfall.pixels - initial,
         closeTo(waterfall.viewportDimension * .9, 1),
       );
+      await refreshInPlace(waterfall);
       for (var i = 0; i < 10 && reader().chapter == 1; i++) {
         reader().onDown();
         await tester.pump(const Duration(milliseconds: 50));

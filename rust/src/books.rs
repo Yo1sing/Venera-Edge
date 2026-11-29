@@ -41,6 +41,7 @@ fn media(path: &str) -> (&'static str, &'static str) {
         "jpg" | "jpeg" | "jpe" => ("jpg", "image/jpeg"),
         "gif" => ("gif", "image/gif"),
         "webp" => ("webp", "image/webp"),
+        "avif" => ("avif", "image/avif"),
         _ => ("png", "image/png"),
     }
 }

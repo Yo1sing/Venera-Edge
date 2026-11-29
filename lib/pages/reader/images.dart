@@ -789,19 +789,18 @@ class _GalleryModeState extends State<_GalleryMode>
 
   @override
   Future<Uint8List?> getImageByOffset(Offset offset) async {
-    var imageKey = getImageKeyByOffset(offset);
-    if (imageKey == null) return null;
+    final index = imageIndexAt(offset);
+    if (index == null) return null;
     final reader = context.reader;
     return ImageDownloader.loadOriginal(
-      imageKey,
+      reader.images![index],
       reader.type.comicSource?.key,
       reader.cid,
       reader.eid,
     );
   }
 
-  @override
-  String? getImageKeyByOffset(Offset offset) {
+  int? imageIndexAt(Offset offset) {
     var range = getCurrentPageImageRange();
     if (range == null) return null;
 
@@ -809,7 +808,7 @@ class _GalleryModeState extends State<_GalleryMode>
     int actualImageCount = endIndex - startIndex;
 
     if (actualImageCount == 1) {
-      return reader.images![startIndex];
+      return startIndex;
     }
 
     for (var imageState in imageStates) {
@@ -817,12 +816,12 @@ class _GalleryModeState extends State<_GalleryMode>
         final provider = imageState.widget.image as ReaderImageProvider;
         final index = provider.page - 1;
         if (index >= startIndex && index < endIndex) {
-          return provider.imageKey;
+          return index;
         }
       }
     }
 
-    return reader.images![startIndex];
+    return startIndex;
   }
 }
 
@@ -1513,9 +1512,6 @@ class _ContinuousModeState extends State<_ContinuousMode>
       image.eid,
     );
   }
-
-  @override
-  String? getImageKeyByOffset(Offset offset) => _imageByOffset(offset)?.imageKey;
 
   ReaderImageProvider? _imageByOffset(Offset offset) {
     for (var imageState in imageStates) {

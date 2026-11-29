@@ -326,9 +326,8 @@ class Sample extends ComicSource {
           paths.add(data['path']);
           final dynamic value = data['operation'] == 'list'
               ? [
-                  'android://books/book/chapter_one/10.jpg',
-                  'android://books/book/chapter_one/cover.jpg',
-                  'android://books/book/chapter_one/2.jpg',
+                  for (final filename in ['10.jpg', 'cover.jpg', '2.jpg'])
+                    {'path': 'android://books/book/chapter_one/$filename', 'is_dir': false},
                 ]
               : Uint8List.fromList(
                   data['path'].endsWith('/2.jpg') ? [2] : [10],

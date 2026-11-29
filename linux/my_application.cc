@@ -5,8 +5,6 @@
 #include <gdk/gdkx.h>
 #endif
 
-#include <iostream>
-
 #include "flutter/generated_plugin_registrant.h"
 
 struct _MyApplication {
@@ -25,11 +23,9 @@ static void on_system_style_updated(GtkWidget*, FlMethodChannel* channel) {
 static void handle_clipboard_call(FlMethodChannel* channel, FlMethodCall* call, gpointer user_data) {
   if (strcmp(fl_method_call_get_name(call), "writeImageToClipboard") == 0) {
     const auto args = fl_method_call_get_args(call);
-    const auto width = fl_value_get_int(fl_value_get_map_value(args, 0));
-    const auto height = fl_value_get_int(fl_value_get_map_value(args, 1));
-    const auto data = fl_value_get_uint8_list(fl_value_get_map_value(args, 2));
-
-    std::cout << width << " " << height << " " << data[0] << " " << data[1] << std::endl;
+    const auto width = fl_value_get_int(fl_value_lookup_string(args, "width"));
+    const auto height = fl_value_get_int(fl_value_lookup_string(args, "height"));
+    const auto data = fl_value_get_uint8_list(fl_value_lookup_string(args, "data"));
 
     GBytes* bytes = g_bytes_new(data, width * height * 4);
 
@@ -45,7 +41,9 @@ static void handle_clipboard_call(FlMethodChannel* channel, FlMethodCall* call, 
       width * 4
     );
     gtk_clipboard_set_image(clipboard, pixbuf);
-    fl_method_call_respond_success(call, fl_value_new_string("Ok"), nullptr);
+    g_object_unref(pixbuf);
+    g_bytes_unref(bytes);
+    fl_method_call_respond_success(call, nullptr, nullptr);
   }
 }
 

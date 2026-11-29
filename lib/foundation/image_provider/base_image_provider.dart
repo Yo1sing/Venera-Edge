@@ -1,16 +1,25 @@
-import 'dart:async' show Future, StreamController, scheduleMicrotask;
+import 'dart:async' show Future, StreamController;
 import 'dart:math';
 import 'dart:ui' as ui show Codec;
 import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/utils/image_codec.dart';
 
 abstract class BaseImageProvider<T extends BaseImageProvider<T>>
     extends ImageProvider<T> {
   const BaseImageProvider();
 
   static const int maxImagePixel = 2560 * 1440;
+  static final _activeLoads = <BaseImageProvider<dynamic>, Object>{};
+
+  Object get cacheIdentity => this;
+
+  /// An obsolete decoder failure must not invalidate a replacement image.
+  void supersedeLoad() => _activeLoads.removeWhere(
+    (provider, _) => provider.cacheIdentity == cacheIdentity,
+  );
 
   static TargetImageSize _getTargetSize(int width, int height) {
     // ignore invalid size
@@ -55,6 +64,9 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
     StreamController<ImageChunkEvent> chunkEvents,
     ImageDecoderCallback decode,
   ) async {
+    final token = Object();
+    _activeLoads[key] = token;
+    bool isCurrent() => identical(_activeLoads[key], token);
     try {
       var stopped = false;
       chunkEvents.onCancel = () => stopped = true;
@@ -67,24 +79,24 @@ abstract class BaseImageProvider<T extends BaseImageProvider<T>>
       if (data.isEmpty) throw Exception("Empty image data");
 
       try {
-        final buffer = await ImmutableBuffer.fromUint8List(data);
-        return await decode(
-          buffer,
+        return await decodeImageBytes(
+          data,
+          decode: decode,
           getTargetSize: enableResize ? _getTargetSize : null,
         );
       } catch (e) {
-        await invalidateCache();
+        if (isCurrent()) await invalidateCache();
         rethrow;
       }
     } on _ImageLoadingStopException {
       rethrow;
     } catch (e, s) {
-      scheduleMicrotask(() {
-        PaintingBinding.instance.imageCache.evict(key);
-      });
+      await Future<void>.value();
+      if (isCurrent()) PaintingBinding.instance.imageCache.evict(key);
       Log.error("Image Loading", e, s);
       rethrow;
     } finally {
+      if (isCurrent()) _activeLoads.remove(key);
       chunkEvents.close();
     }
   }

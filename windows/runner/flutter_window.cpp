@@ -141,39 +141,54 @@ bool FlutterWindow::OnCreate() {
     &flutter::StandardMethodCodec::GetInstance()
   );
   channel3.SetMethodCallHandler(
-    [](const flutter::MethodCall<>& call,const std::unique_ptr<flutter::MethodResult<>>& result) {
+    [this](const flutter::MethodCall<>& call,const std::unique_ptr<flutter::MethodResult<>>& result) {
       if(call.method_name() == "writeImageToClipboard"){
           flutter::EncodableMap arguments = std::get<flutter::EncodableMap>(*call.arguments());
           std::vector<uint8_t> data = std::get<std::vector<uint8_t>>(arguments["data"]);
           std::int32_t width = std::get<std::int32_t>(arguments["width"]);
           std::int32_t height = std::get<std::int32_t>(arguments["height"]);
 
-          // convert rgba to bgra
-          for (int i = 0; i < data.size()/4; i++) {
-              uint8_t temp = data[i * 4];
-              data[i * 4] = data[i * 4 + 2];
-              data[i * 4 + 2] = temp;
-          }
-          
-          auto bitmap = CreateBitmap((int)width, (int)height, 1, 32, data.data());
-
-          if (!bitmap) {
-              result->Error("0", "Invalid Image Data");
+          if (width <= 0 || height <= 0 ||
+              static_cast<uint64_t>(width) * height * 4 != data.size()) {
+              result->Error("INVALID_IMAGE", "Invalid image dimensions");
               return;
           }
-
-          if (OpenClipboard(NULL))
-          {
-              EmptyClipboard();
-              SetClipboardData(CF_BITMAP, bitmap);
+          // A top-down DIB with an explicit alpha mask preserves transparency.
+          const auto memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT,
+                                          sizeof(BITMAPV5HEADER) + data.size());
+          auto* header = memory ? static_cast<BITMAPV5HEADER*>(GlobalLock(memory)) : nullptr;
+          if (!header) {
+              if (memory) GlobalFree(memory);
+              result->Error("OUT_OF_MEMORY", "Could not allocate clipboard image");
+              return;
+          }
+          header->bV5Size = sizeof(BITMAPV5HEADER);
+          header->bV5Width = width;
+          header->bV5Height = -height;
+          header->bV5Planes = 1;
+          header->bV5BitCount = 32;
+          header->bV5Compression = BI_BITFIELDS;
+          header->bV5RedMask = 0x00ff0000;
+          header->bV5GreenMask = 0x0000ff00;
+          header->bV5BlueMask = 0x000000ff;
+          header->bV5AlphaMask = 0xff000000;
+          header->bV5CSType = LCS_sRGB;
+          for (size_t i = 0; i < data.size(); i += 4) {
+              std::swap(data[i], data[i + 2]);
+          }
+          memcpy(header + 1, data.data(), data.size());
+          GlobalUnlock(memory);
+          bool copied = false;
+          if (OpenClipboard(GetHandle())) {
+              copied = EmptyClipboard() && SetClipboardData(CF_DIBV5, memory);
               CloseClipboard();
+          }
+          if (copied) {
               result->Success();
+          } else {
+              GlobalFree(memory);
+              result->Error("CLIPBOARD_ERROR", "Could not set clipboard image");
           }
-          else {
-              result->Error("Failed to open clipboard");
-          }
-
-          DeleteObject(bitmap);
       }
   });
 

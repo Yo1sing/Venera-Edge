@@ -2,6 +2,7 @@ part of 'image_favorites_page.dart';
 
 class _ImageFavoritesItem extends StatefulWidget {
   const _ImageFavoritesItem({
+    super.key,
     required this.imageFavoritesComic,
     required this.selectedImageFavorites,
     required this.addSelected,
@@ -20,24 +21,24 @@ class _ImageFavoritesItem extends StatefulWidget {
 }
 
 class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
-  late final imageFavorites = widget.imageFavoritesComic.images.toList();
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
 
   void goComicInfo(ImageFavoritesComic comic) {
+    final local = LocalManager().find(comic.id, ComicType.fromKey(comic.sourceKey));
+    if (local != null && local.comicType.comicSource == null) {
+      showLocalComicDetails(context, local);
+      return;
+    }
     App.mainNavigatorKey?.currentContext?.to(() => ComicPage(
           id: comic.id,
           sourceKey: comic.sourceKey,
         ));
-  }
-
-  void goReaderPage(ImageFavoritesComic comic, int ep, int page) {
-    App.rootContext.to(
-      () => ReaderWithLoading(
-        id: comic.id,
-        sourceKey: comic.sourceKey,
-        initialEp: ep,
-        initialPage: page,
-      ),
-    );
   }
 
   void goPhotoView(ImageFavorite imageFavorite) {
@@ -107,6 +108,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
 
   @override
   Widget build(BuildContext context) {
+    final images = widget.imageFavoritesComic.images.toList();
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       decoration: BoxDecoration(
@@ -133,13 +135,25 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            buildTop(),
+            buildTop(images.length),
             SizedBox(
               height: 145,
-              child: ListView.builder(
-                scrollDirection: Axis.horizontal,
-                itemBuilder: buildItem,
-                itemCount: imageFavorites.length,
+              child: ScrollConfiguration(
+                behavior: ScrollConfiguration.of(context).copyWith(
+                  dragDevices: PointerDeviceKind.values.toSet(),
+                  scrollbars: false,
+                ),
+                child: Scrollbar(
+                  controller: _scrollController,
+                  thumbVisibility: App.isDesktop,
+                  interactive: App.isDesktop ? true : null,
+                  child: ListView.builder(
+                    controller: _scrollController,
+                    scrollDirection: Axis.horizontal,
+                    itemBuilder: (context, index) => buildItem(context, images[index]),
+                    itemCount: images.length,
+                  ),
+                ),
               ),
             ).paddingHorizontal(8),
             buildBottom(),
@@ -149,8 +163,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
     );
   }
 
-  Widget buildItem(BuildContext context, int index) {
-    var image = imageFavorites[index];
+  Widget buildItem(BuildContext context, ImageFavorite image) {
     bool isSelected = widget.selectedImageFavorites[image] ?? false;
     int curPage = image.page;
     String pageText = curPage == firstPage
@@ -163,7 +176,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
         if (widget.multiSelectMode) {
           widget.addSelected(image);
         } else {
-          goReaderPage(widget.imageFavoritesComic, image.ep, curPage);
+          _readFavoriteImage(image);
         }
       },
       onLongPress: () {
@@ -190,7 +203,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
               ),
               clipBehavior: Clip.antiAlias,
               child: Hero(
-                tag: "${image.sourceKey}${image.ep}${image.page}",
+                tag: image,
                 child: AnimatedImage(
                   image: ImageFavoritesProvider(image),
                   width: 96,
@@ -212,7 +225,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
     ).paddingHorizontal(4);
   }
 
-  Widget buildTop() {
+  Widget buildTop(int count) {
     return Row(
       children: [
         Expanded(
@@ -234,7 +247,7 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
-              "${imageFavorites.length}/${widget.imageFavoritesComic.maxPageFromEp}",
+              "$count/${widget.imageFavoritesComic.maxPageFromEp}",
               style: ts.s12),
         ),
       ],

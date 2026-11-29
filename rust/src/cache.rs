@@ -1,8 +1,10 @@
 use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Weak},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -41,6 +43,7 @@ pub struct Cache {
     bucket: u32,
     pub size: u64,
     pub limit: u64,
+    image_loads: HashMap<String, Weak<tokio::sync::Mutex<()>>>,
 }
 
 impl Cache {
@@ -57,6 +60,7 @@ impl Cache {
             bucket: 0,
             size: 0,
             limit: 2 * 1024 * 1024 * 1024,
+            image_loads: HashMap::new(),
         };
         for (key, dir, name) in cache.entries()? {
             match cache
@@ -116,6 +120,39 @@ impl Cache {
         }
         self.size += bytes.len() as u64;
         self.prune()
+    }
+
+    /// Coalesce transfers for one image until that image is explicitly refreshed.
+    pub(crate) fn image_load(&mut self, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        if let Some(load) = self.image_loads.get(key).and_then(Weak::upgrade) {
+            return load;
+        }
+        self.image_loads.retain(|_, load| load.strong_count() > 0);
+        let load = Arc::new(tokio::sync::Mutex::new(()));
+        self.image_loads.insert(key.into(), Arc::downgrade(&load));
+        load
+    }
+
+    pub(crate) fn finish_image_load(
+        &mut self,
+        key: &str,
+        load: &Arc<tokio::sync::Mutex<()>>,
+        bytes: &[u8],
+    ) -> Result<()> {
+        if self
+            .image_loads
+            .get(key)
+            .is_some_and(|current| current.ptr_eq(&Arc::downgrade(load)))
+        {
+            self.write(key, bytes, WEEK_MS)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn invalidate_image(&mut self, key: &str) -> Result<()> {
+        self.delete(key)?;
+        self.image_loads.remove(key);
+        Ok(())
     }
 
     pub fn find(&mut self, key: &str) -> Result<Option<String>> {

@@ -97,6 +97,11 @@ impl Task {
     ) -> Result<Self> {
         Self::spawn(engine.clone(), move |state, id| async move {
             let key = cache_key(&image, source.as_deref(), &comic, &chapter, thumbnail);
+            let cache = crate::cache::shared(&data_path, &cache_path)?;
+            let generation = cache
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Cache poisoned"))?
+                .image_load(&key);
             let _permit = if thumbnail && interactive {
                 Some(THUMBNAIL_REQUESTS.acquire().await?)
             } else {
@@ -110,14 +115,14 @@ impl Task {
                 Some(lock) => Some(lock.read_owned().await),
                 None => None,
             };
-            let _lock = crate::http_policy::serial(&format!("image:{key}")).await;
-            let cache = crate::cache::shared(&data_path, &cache_path)?;
-            let hit = cache
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Cache poisoned"))?
-                .find(&key)?;
-            if let Some(path) = hit {
-                return Ok(std::fs::read(path)?);
+            let _lock = generation.lock().await;
+            {
+                let mut cache = cache
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("Cache poisoned"))?;
+                if let Some(path) = cache.find(&key)? {
+                    return Ok(std::fs::read(path)?);
+                }
             }
             let load = || {
                 fetch(
@@ -141,7 +146,7 @@ impl Task {
             cache
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Cache poisoned"))?
-                .write(&key, &bytes, 7 * 24 * 60 * 60 * 1000)?;
+                .finish_image_load(&key, &generation, &bytes)?;
             Ok(bytes)
         })
     }

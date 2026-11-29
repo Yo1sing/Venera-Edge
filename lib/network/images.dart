@@ -10,6 +10,14 @@ import 'package:venera_edge/src/rust/api/media.dart' as backend;
 /// Flutter owns subscriptions; source hooks, transport, retries and caching run in Rust.
 abstract class ImageDownloader {
   static final _loadingImages = <String, _SharedImageStream>{};
+  static final _invalidations = <String, Future<void>>{};
+
+  static String _readerResource(Map<String, dynamic> request) => jsonEncode([
+    request['image'],
+    request['source'],
+    request['comic'],
+    request['chapter'],
+  ]);
 
   static Future<Uint8List> loadView(
     Map<String, dynamic> request,
@@ -26,9 +34,13 @@ abstract class ImageDownloader {
         requestJson: encoded,
       ),
     );
-    final stream = request['kind'] == 'reader'
-        ? _shared(encoded, open)
-        : open();
+    final resource = request['kind'] == 'reader'
+        ? _readerResource(request)
+        : null;
+    if (resource != null && _invalidations.containsKey(resource)) {
+      await _invalidations[resource];
+    }
+    final stream = resource != null ? _shared(encoded, resource, open) : open();
     final iterator = StreamIterator(stream);
     final onCancel = chunks?.onCancel;
     if (chunks != null) {
@@ -58,12 +70,23 @@ abstract class ImageDownloader {
     }
   }
 
-  static Future<void> invalidateView(Map<String, dynamic> request) =>
-      backend.invalidateViewImage(
-        dataPath: App.dataPath,
-        cachePath: App.cachePath,
-        requestJson: jsonEncode(request),
-      );
+  static Future<void> invalidateView(Map<String, dynamic> request) {
+    Future<void> invalidate() => backend.invalidateViewImage(
+      dataPath: App.dataPath,
+      cachePath: App.cachePath,
+      requestJson: jsonEncode(request),
+    );
+    if (request['kind'] != 'reader') return invalidate();
+    final resource = _readerResource(request);
+    return _invalidations.putIfAbsent(resource, () {
+      // Existing subscribers may finish their read, including an export.
+      // A replacement subscriber must always open a new native transfer.
+      _loadingImages.removeWhere((_, stream) => stream.resource == resource);
+      return invalidate().whenComplete(() {
+        _invalidations.remove(resource);
+      });
+    });
+  }
 
   static Future<Uint8List> loadOriginal(
     String image,
@@ -95,9 +118,11 @@ abstract class ImageDownloader {
     String? sourceKey,
     String cid,
     String eid,
-  ) {
-    final key = '$imageKey@$sourceKey@$cid@$eid';
-    return _shared(
+  ) async* {
+    final key = jsonEncode([imageKey, sourceKey, cid, eid]);
+    if (_invalidations.containsKey(key)) await _invalidations[key];
+    yield* _shared(
+      key,
       key,
       () => _transfer(
         () => backend.ImageTransfer.start(
@@ -116,12 +141,16 @@ abstract class ImageDownloader {
 
   static Stream<ImageDownloadProgress> _shared(
     String key,
+    String resource,
     Stream<ImageDownloadProgress> Function() open,
   ) {
-    final shared = _loadingImages.putIfAbsent(
-      key,
-      () => _SharedImageStream(open(), () => _loadingImages.remove(key)),
-    );
+    final shared = _loadingImages.putIfAbsent(key, () {
+      late final _SharedImageStream stream;
+      stream = _SharedImageStream(resource, open(), () {
+        if (identical(_loadingImages[key], stream)) _loadingImages.remove(key);
+      });
+      return stream;
+    });
     return shared.subscribe();
   }
 
@@ -171,11 +200,12 @@ abstract class ImageDownloader {
 }
 
 class _SharedImageStream {
+  final String resource;
   final Stream<ImageDownloadProgress> input;
   final void Function() onClosed;
   final listeners = <StreamController<ImageDownloadProgress>>{};
   StreamSubscription<ImageDownloadProgress>? subscription;
-  _SharedImageStream(this.input, this.onClosed);
+  _SharedImageStream(this.resource, this.input, this.onClosed);
   Stream<ImageDownloadProgress> subscribe() {
     late StreamController<ImageDownloadProgress> controller;
     controller = StreamController(

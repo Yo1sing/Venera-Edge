@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -15,6 +16,7 @@ import 'package:venera_edge/foundation/comic_source/comic_source.dart';
 import 'package:venera_edge/foundation/comic_type.dart';
 import 'package:venera_edge/foundation/favorites.dart';
 import 'package:venera_edge/foundation/history.dart';
+import 'package:venera_edge/foundation/image_provider/reader_image.dart';
 import 'package:venera_edge/foundation/js_engine.dart';
 import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/foundation/read_later.dart';
@@ -109,6 +111,72 @@ void main() {
   });
 
   testWidgets(
+    'refresh replaces a resized image while its old request is pending',
+    (tester) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final slow = Completer<void>();
+      var requests = 0;
+      final first = File(
+        '${LocalManager().path}/book/a/1.png',
+      ).readAsBytesSync();
+      final fresh = File(
+        '${LocalManager().path}/book/a/2.png',
+      ).readAsBytesSync();
+      server.listen((request) async {
+        final index = ++requests;
+        if (index == 1) await slow.future;
+        if (index == 3) request.response.statusCode = 404;
+        request.response.add(index == 1 ? first : fresh);
+        await request.response.close();
+      });
+      final url = 'http://127.0.0.1:${server.port}/page';
+      final sizes = <Size>[];
+      Widget image() => MaterialApp(
+        home: ComicImage(
+          image: ReaderImageProvider(url, null, 'book', 'chapter', 1),
+          cacheWidth: 28,
+          onImageSize: sizes.add,
+        ),
+      );
+      Future<void> until(bool Function() ready) async {
+        for (var i = 0; i < 150; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          if (ready()) return;
+        }
+        fail(
+          'Image refresh timed out after $requests requests, decoded $sizes',
+        );
+      }
+
+      dynamic state() => tester.state(find.byType(ComicImage));
+      try {
+        await tester.pumpWidget(image());
+        await until(() => requests == 1);
+        await state().reload();
+        await until(() => sizes.isNotEmpty);
+        expect(sizes.last, const Size(28, 40));
+        slow.complete();
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(image());
+        await until(() => sizes.length > 1);
+        expect(sizes, everyElement(const Size(28, 40)));
+        expect(requests, 2);
+        await state().reload();
+        await until(() => find.text('Retry').evaluate().isNotEmpty);
+        await state().reload();
+        await until(() => sizes.length > 2);
+        expect(requests, 4);
+        expect(tester.takeException(), isNull);
+      } finally {
+        if (!slow.isCompleted) slow.complete();
+        await tester.pumpWidget(const SizedBox());
+        await server.close(force: true);
+      }
+    },
+  );
+
+  testWidgets(
     'spread controls, geometry and source page survive chapter changes, rotation and reopening',
     (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -195,6 +263,33 @@ void main() {
       expect(left.height, closeTo(right.height, 1));
       expect(left.right, closeTo(right.left, 1));
       expect(right.width / right.height, closeTo(.7, .01));
+      ui.Image? decoded(int number) {
+        final raw = find.descendant(
+          of: image(number),
+          matching: find.byType(RawImage),
+        );
+        return raw.evaluate().isEmpty
+            ? null
+            : tester.widget<RawImage>(raw.first).image;
+      }
+
+      final first = decoded(1), second = decoded(2);
+      expect(first, isNotNull);
+      expect(second, isNotNull);
+      await toolbar();
+      await tap(find.byTooltip('Reload'));
+      await until(
+        'both refreshed images',
+        () =>
+            decoded(1) != null &&
+            !identical(decoded(1), first) &&
+            decoded(2) != null &&
+            !identical(decoded(2), second),
+      );
+      expect(range(), (0, 2));
+      expect(reader().chapter, 1);
+      await tester.tapAt(tester.getCenter(find.byType(PhotoViewGallery)));
+      await tester.pumpAndSettle();
       PhotoViewController currentController() {
         final gallery = find.byType(PhotoViewGallery);
         return tester

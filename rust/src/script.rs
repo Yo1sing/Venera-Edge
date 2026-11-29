@@ -899,6 +899,15 @@ async fn http(options: &Options, data: &Value) -> Result<Value> {
     let image_request = data["_requestId"]
         .as_str()
         .and_then(crate::image_tasks::request);
+    if image_request.is_some() {
+        // Image transfers cache the completed source result on disk. A second
+        // HTTP-body cache could replay old bytes after a reader refresh.
+        headers.retain(|header| !header.name.eq_ignore_ascii_case("cache-time"));
+        headers.push(HttpHeader {
+            name: "cache-time".into(),
+            value: "no".into(),
+        });
+    }
     let cancellation = image_request
         .as_ref()
         .map(|r| r.cancellation.clone())

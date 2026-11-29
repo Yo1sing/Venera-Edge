@@ -91,6 +91,33 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
 
   static clear() => _cache.clear();
 
+  Future<void> reload() async {
+    final provider = widget.image;
+    ImageProvider original = provider;
+    while (original is ResizeImage) {
+      original = original.imageProvider;
+    }
+    try {
+      if (original is ReaderImageProvider) {
+        await original.refresh();
+      } else {
+        await original.evict();
+      }
+      if (!identical(provider, original)) await provider.evict();
+      if (!mounted || widget.image != provider) return;
+      setState(() {
+        _lastException = null;
+        _loadingProgress = null;
+      });
+      _resolveImage(keepImage: true);
+    } catch (error, stack) {
+      Log.error('Reload Image', error, stack);
+      if (mounted && widget.image == provider) {
+        setState(() => _lastException = error);
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -161,7 +188,7 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
         SemanticsBinding.instance.accessibilityFeatures.invertColors;
   }
 
-  void _resolveImage() {
+  void _resolveImage({bool keepImage = false}) {
     final ScrollAwareImageProvider provider = ScrollAwareImageProvider<Object>(
       context: _scrollAwareContext,
       imageProvider: widget.image,
@@ -173,7 +200,7 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
           ? Size(widget.width!, widget.height!)
           : null,
     ));
-    _updateSourceStream(newStream);
+    _updateSourceStream(newStream, keepImage: keepImage);
   }
 
   ImageStreamListener? _imageStreamListener;
@@ -184,6 +211,9 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
       _imageStreamListener = ImageStreamListener(
         _handleImageFrame,
         onChunk: _handleImageChunk,
+        // The reader presents live failures with a retry button. A replaced
+        // or unmounted stream no longer has a page to report its error to.
+        reportErrors: false,
         onError: (Object error, StackTrace? stackTrace) {
           setState(() {
             _lastException = error;
@@ -224,7 +254,7 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
   // Updates _imageStream to newStream, and moves the stream listener
   // registration from the old stream to the new stream (if a listener was
   // registered).
-  void _updateSourceStream(ImageStream newStream) {
+  void _updateSourceStream(ImageStream newStream, {required bool keepImage}) {
     if (_imageStream?.key == newStream.key) {
       return;
     }
@@ -233,7 +263,7 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
       _imageStream!.removeListener(_getListener());
     }
 
-    if (!widget.gaplessPlayback) {
+    if (!widget.gaplessPlayback && !keepImage) {
       setState(() {
         _replaceImage(info: null);
       });
@@ -287,9 +317,9 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    Widget? retry;
     if (_lastException != null) {
-      // display error and retry button on screen
-      return SizedBox(
+      retry = SizedBox(
         height: widget.height == null ? 300 : null,
         width: widget.width == null ? 300 : null,
         child: Center(
@@ -313,11 +343,7 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
                   child: Listener(
                     onPointerDown: (details) {
                       GlobalState.find<_ReaderGestureDetectorState>().ignoreNextTap();
-                      setState(() {
-                        _loadingProgress = null;
-                        _lastException = null;
-                      });
-                      _resolveImage();
+                      reload();
                     },
                     child: SizedBox(
                       width: 84,
@@ -339,6 +365,7 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
           ),
         ),
       );
+      if (_imageInfo == null) return retry;
     }
 
     return LayoutBuilder(builder: (context, constrains) {
@@ -410,7 +437,14 @@ class _ComicImageState extends State<ComicImage> with WidgetsBindingObserver {
             child: result,
           ),
         );
-        return result;
+        if (retry == null) return result;
+        // Retain the last decoded frame and its layout if a refresh fails.
+        return Stack(children: [
+          result,
+          Positioned.fill(child: Center(
+            child: ColoredBox(color: context.colorScheme.surface, child: retry),
+          )),
+        ]);
       } else {
         // build progress
         return SizedBox(
