@@ -26,6 +26,11 @@ pub enum Edit {
     Device {
         edit: Option<ReaderEdit>,
     },
+    Spread {
+        owner: String,
+        previous: Option<Value>,
+        pages: Value,
+    },
     WebDav {
         previous: Value,
         previous_exclusions: String,
@@ -137,9 +142,44 @@ fn normalized_home_layout(value: &Value) -> Option<Value> {
     Some(layout)
 }
 
+// Prime uses the JSON-encoded [source, comic, chapter] tuple as its map key.
+fn valid_spread_owner(owner: &str) -> bool {
+    serde_json::from_str::<[String; 3]>(owner).is_ok()
+}
+
+fn normalized_spread_pages(value: &Value) -> Option<Value> {
+    let pages = value.as_object()?;
+    Some(Value::Object(
+        pages
+            .iter()
+            .filter(|(index, kind)| {
+                index.parse::<u32>().is_ok_and(|n| n.to_string() == **index)
+                    && validate_choice(kind, &["pair", "spread", "page"])
+            })
+            .map(|(index, kind)| (index.clone(), kind.clone()))
+            .collect(),
+    ))
+}
+
+fn normalized_spread_overrides(value: &Value) -> Option<Value> {
+    let mut owners = serde_json::Map::new();
+    for (owner, pages) in value.as_object()? {
+        if !valid_spread_owner(owner) {
+            continue;
+        }
+        if let Some(pages) = normalized_spread_pages(pages) {
+            if pages.as_object().is_some_and(|pages| !pages.is_empty()) {
+                owners.insert(owner.clone(), pages);
+            }
+        }
+    }
+    Some(Value::Object(owners))
+}
+
 pub fn valid(key: &str, value: &Value) -> bool {
     match key {
         "homeLayout" => normalized_home_layout(value).as_ref() == Some(value),
+        "readerSpreadOverrides" => normalized_spread_overrides(value).as_ref() == Some(value),
         "searchSources" => value.is_null() || strings(value),
         "defaultSearchTarget" | "quickFavorite" | "followUpdatesFolder" => {
             value.is_null() || value.is_string()
@@ -269,6 +309,7 @@ fn reader_key(key: &str) -> bool {
     matches!(
         key,
         "readerMode"
+            | "readerTwoPageSpread"
             | "readerWaterfall"
             | "autoPageTurningInterval"
             | "readerScreenPicNumberForLandscape"
@@ -318,6 +359,7 @@ fn normalize_override(value: &Value) -> Value {
 pub fn normalized_value(key: &str, value: &Value) -> Option<Value> {
     match key {
         "homeLayout" => normalized_home_layout(value),
+        "readerSpreadOverrides" => normalized_spread_overrides(value),
         "comicSpecificSettings" | "deviceSpecificSettings" if value.is_object() => {
             Some(normalize_override(value))
         }
@@ -425,6 +467,34 @@ fn apply_one(data: &mut Value, edit: Edit) -> Result<()> {
         Edit::Comic { owner, edit } => {
             ensure!(!owner.is_empty(), "Missing comic key");
             change_reader(&mut data["settings"]["comicSpecificSettings"], &owner, edit)?;
+        }
+        Edit::Spread {
+            owner,
+            previous,
+            pages,
+        } => {
+            ensure!(valid_spread_owner(&owner), "Invalid spread chapter");
+            ensure!(
+                normalized_spread_pages(&pages).as_ref() == Some(&pages),
+                "Invalid spread page rule"
+            );
+            let owners = data["settings"]["readerSpreadOverrides"]
+                .as_object_mut()
+                .context("Invalid spread settings")?;
+            let next = pages
+                .as_object()
+                .filter(|rules| !rules.is_empty())
+                .map(|_| &pages);
+            let current = owners.get(&owner);
+            ensure!(
+                current == previous.as_ref() || current == next,
+                "Spread layout changed while editing this chapter"
+            );
+            if next.is_some() {
+                owners.insert(owner, pages);
+            } else {
+                owners.remove(&owner);
+            }
         }
         Edit::Device { edit } => {
             let owner = data["settings"]["deviceId"]

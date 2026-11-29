@@ -1,0 +1,332 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/services.dart';
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:photo_view/photo_view_gallery.dart';
+import 'package:venera_edge/components/window_frame.dart';
+import 'package:venera_edge/foundation/app.dart';
+import 'package:venera_edge/foundation/appdata.dart';
+import 'package:venera_edge/foundation/comic_source/comic_source.dart';
+import 'package:venera_edge/foundation/comic_type.dart';
+import 'package:venera_edge/foundation/favorites.dart';
+import 'package:venera_edge/foundation/history.dart';
+import 'package:venera_edge/foundation/js_engine.dart';
+import 'package:venera_edge/foundation/local.dart';
+import 'package:venera_edge/foundation/read_later.dart';
+import 'package:venera_edge/pages/reader/reader.dart';
+import 'package:venera_edge/pages/settings/settings_page.dart';
+import 'package:venera_edge/src/rust/api/local.dart';
+import 'package:venera_edge/src/rust/api/settings.dart' as settings;
+import 'package:venera_edge/src/rust/frb_generated.dart';
+import 'package:venera_edge/utils/prism_localizations.dart';
+import 'package:venera_edge/utils/translations.dart';
+
+void main() {
+  final library = Platform.environment['VENERA_BACKEND_LIBRARY'];
+  if (library == null) {
+    test('spread reader', () {}, skip: 'Set VENERA_BACKEND_LIBRARY');
+    return;
+  }
+  LiveTestWidgetsFlutterBinding.ensureInitialized().framePolicy =
+      LiveTestWidgetsFlutterBindingFramePolicy.onlyPumps;
+  late Directory root;
+  const book = 'spread-test';
+  const chapters = ComicChapters({'a': 'Part A', 'b': 'Part B'});
+
+  setUpAll(() async {
+    await RustLib.init(externalLibrary: ExternalLibrary.open(library));
+    root = await Directory.systemTemp.createTemp('venera-spread-');
+    App.dataPath = App.cachePath = root.path;
+    await appdata.init();
+    appdata.settings['language'] = 'en-US';
+    appdata.settings['proxy'] = 'direct';
+    appdata.settings['enablePageAnimation'] = false;
+    appdata.settings['enableClockAndBatteryInfoInReader'] = false;
+    appdata.settings['recordReadingStatistics'] = false;
+    await appdata.saveData(false);
+    await AppTranslation.init();
+    await JsEngine().init();
+    await ComicSourceManager().init();
+    await LocalManager().init();
+    await LocalFavoritesManager().init();
+    await HistoryManager().init();
+    await ReadLaterManager().init();
+    final store = await LocalStore.open(path: '${root.path}/local.db');
+    try {
+      for (final chapter in chapters.ids) {
+        final dir = Directory('${LocalManager().path}/book/$chapter')
+          ..createSync(recursive: true);
+        final widths = chapter == 'a'
+            ? [32, 56, 144, 32, 32, 32, 32, 32]
+            : [32, 32];
+        for (final (index, width) in widths.indexed) {
+          final recorder = ui.PictureRecorder();
+          Canvas(recorder).drawColor(Colors.blue, BlendMode.src);
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(width, 80);
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          File(
+            '${dir.path}/${index + 1}.png',
+          ).writeAsBytesSync(bytes!.buffer.asUint8List());
+          image.dispose();
+          picture.dispose();
+        }
+      }
+      store.save(
+        comicJson: jsonEncode({
+          'id': book,
+          'title': 'Spread fixture',
+          'subtitle': '',
+          'tags': [],
+          'directory': 'book',
+          'cover': 'a/1.png',
+          'chapters': chapters.toJson(),
+          'comic_type': ComicType.local.value,
+          'downloaded_chapters': chapters.ids.toList(),
+          'created_at': 1,
+        }),
+      );
+    } finally {
+      store.close();
+      store.dispose();
+    }
+  });
+
+  tearDownAll(() async {
+    await appdata.flushSaves();
+    HistoryManager().close();
+    ReadLaterManager().close();
+    LocalFavoritesManager().close();
+    LocalManager().dispose();
+    JsEngine().dispose();
+    RustLib.dispose();
+    await root.delete(recursive: true);
+  });
+
+  testWidgets(
+    'spread controls, geometry and source page survive chapter changes, rotation and reopening',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      Future<void> resize(Size size) async {
+        tester.view.physicalSize = size;
+        await tester.binding.setSurfaceSize(size);
+        await tester.pumpAndSettle();
+      }
+
+      await resize(const Size(1000, 680));
+      addTearDown(tester.view.reset);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final messenger = tester.binding.defaultBinaryMessenger;
+      for (final channelName in ['flutter_memory_info', 'window_manager']) {
+        final channel = MethodChannel(channelName);
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async => call.method == 'isMaximized' ? false : null,
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+
+      Future<void> show(Widget page) => tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: App.rootNavigatorKey,
+          localizationsDelegates: const [PrismLocalizations.delegate],
+          builder: (_, child) => Material(child: WindowFrame(child!)),
+          home: Scaffold(body: page),
+        ),
+      );
+      Future<void> until(String label, bool Function() ready) async {
+        for (var i = 0; i < 100; i++) {
+          await tester.pump(const Duration(milliseconds: 25));
+          if (ready()) return;
+        }
+        fail('Reader did not reach $label');
+      }
+
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder.first);
+        await tester.pumpAndSettle();
+      }
+
+      Finder key(String name) => find.byKey(ValueKey(name));
+      Finder image(int n) => key('reader-spread-image-$n');
+      dynamic reader() => tester.state(find.byType(Reader));
+      (int, int) range() => reader().imageLayout.range(reader().page);
+      final menu = key('reader-spread-options');
+      Future<void> toolbar() async {
+        await tester.pumpAndSettle();
+        if (menu.hitTestable().evaluate().isNotEmpty) return;
+        await tester.tapAt(tester.getCenter(find.byType(PhotoViewGallery)));
+        await until('toolbar', () => menu.hitTestable().evaluate().isNotEmpty);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> chooseLayout(String label) async {
+        await tap(menu);
+        final item = find.ancestor(
+          of: find.text(label),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is PopupMenuItem<VoidCallback>,
+          ),
+        );
+        await tester.ensureVisible(item);
+        await tap(item);
+      }
+
+      await show(const ReaderSettings());
+      final setting = find.widgetWithText(ListTile, 'Two-page spread');
+      final toggle = find.byWidget(tester.widget<ListTile>(setting).trailing!);
+      await tester.ensureVisible(toggle);
+      await tap(toggle);
+      expect(appdata.settings['readerTwoPageSpread'], true);
+      await show(const ReaderWithLoading(id: book, sourceKey: 'local'));
+      await until('decoded page proportions', () {
+        if (image(1).evaluate().isEmpty || image(2).evaluate().isEmpty) {
+          return false;
+        }
+        final size = tester.getSize(image(1));
+        return (size.width / size.height - 0.4).abs() < .01;
+      });
+      final left = tester.getRect(image(1)), right = tester.getRect(image(2));
+      expect(left.height, closeTo(right.height, 1));
+      expect(left.right, closeTo(right.left, 1));
+      expect(right.width / right.height, closeTo(.7, .01));
+      final gallery = tester.widget<PhotoViewGallery>(
+        find.byType(PhotoViewGallery),
+      );
+      final controller = gallery
+          .builder!(
+            tester.element(find.byType(PhotoViewGallery)),
+            reader().page,
+          )
+          .controller!;
+      final initial = controller.getInitialScale!()!;
+      Future<void> doubleTapAt(Offset at) async {
+        await tester.tapAt(at);
+        await tester.pump(const Duration(milliseconds: 45));
+        await tester.tapAt(at);
+        await tester.pumpAndSettle();
+      }
+
+      await doubleTapAt(right.center);
+      expect(controller.scale, greaterThan(initial * 1.2));
+      expect(reader().currentSourcePage, 2);
+      await doubleTapAt(right.center);
+      expect(controller.scale, closeTo(initial, .02));
+
+      Future<void> goToImage(int page) async {
+        reader().toPage(reader().imageLayout.pageForImage(page));
+        await until(
+          'image $page',
+          () =>
+              image(page).evaluate().isNotEmpty &&
+              range().$1 < page &&
+              range().$2 >= page,
+        );
+      }
+
+      await goToImage(3);
+      await until('wide image alone', () => range() == (2, 3));
+      await toolbar();
+      await chooseLayout('P3 · Treat image as one page');
+      await until(
+        'wide image paired as a regular page',
+        () => range() == (2, 4),
+      );
+      await chooseLayout('P4 · Show image across both pages');
+      await goToImage(4);
+      expect(range(), (3, 4));
+      await chooseLayout('Reset spread layout');
+      await goToImage(3);
+      await chooseLayout('Reset spread layout');
+      await goToImage(3);
+      await until('automatic wide image restored', () => range() == (2, 3));
+      await goToImage(8);
+      expect(range(), (7, 8));
+      expect(key('reader-spread-blank'), findsWidgets);
+      await goToImage(4);
+      await toolbar();
+      await tap(key('reader-next-image'));
+      expect(range(), (4, 6));
+      await tap(key('reader-previous-image'));
+      expect(range(), (3, 5));
+      await tap(key('reader-next-image'));
+      await chooseLayout('Keep these pages as a spread');
+      expect(reader().joinedSpreadPairs, contains(4));
+      await appdata.flushSaves();
+      final saved = jsonDecode(
+        await settings.loadAppData(directory: root.path),
+      );
+      expect(
+        saved['settings']['readerSpreadOverrides'][jsonEncode([
+          'local',
+          book,
+          'a',
+        ])]['4'],
+        'pair',
+      );
+
+      reader().toChapter(2);
+      await until(
+        'second chapter',
+        () =>
+            reader().eid == 'b' &&
+            !reader().isLoading &&
+            image(1).evaluate().isNotEmpty,
+      );
+      expect(reader().joinedSpreadPairs, isEmpty);
+      reader().toChapter(1);
+      await until(
+        'restored source image in first chapter',
+        () => reader().eid == 'a' && !reader().isLoading && range() == (4, 6),
+      );
+      expect(reader().currentSourcePage, 5);
+      await resize(const Size(430, 820));
+      expect(tester.getSize(find.byType(PhotoViewGallery)).width, 430);
+      expect(reader().currentSourcePage, 5);
+      expect(range(), (4, 6));
+      await show(const SizedBox());
+      await tester.pumpAndSettle();
+      await until(
+        'persisted source image',
+        () => HistoryManager().find(book, ComicType.local)?.page == 5,
+      );
+      appdata.settings['readerMode'] = 'galleryRightToLeft';
+      await appdata.saveData(false);
+      await show(const ReaderWithLoading(id: book, sourceKey: 'local'));
+      await until(
+        'reopened right-to-left spread',
+        () => image(5).evaluate().isNotEmpty && image(6).evaluate().isNotEmpty,
+      );
+      expect(
+        tester.getRect(image(5)).left,
+        closeTo(tester.getRect(image(6)).right, 1),
+      );
+      expect(reader().joinedSpreadPairs, contains(4));
+      await toolbar();
+      await chooseLayout('Reset spread layout');
+      expect(reader().joinedSpreadPairs, isEmpty);
+      appdata.settings['readerTwoPageSpread'] = false;
+      appdata.settings['readerScreenPicNumberForPortrait'] = 3;
+      appdata.settings['readerScreenPicNumberForLandscape'] = 1;
+      appdata.settings['showSingleImageOnFirstPage'] = true;
+      reader().update();
+      await tester.pumpAndSettle();
+      expect(menu, findsNothing);
+      expect(range(), (4, 7));
+      expect(reader().currentSourcePage, 5);
+      await resize(const Size(1000, 680));
+      expect(range(), (4, 5));
+      expect(reader().currentSourcePage, 5);
+      await resize(const Size(430, 820));
+      reader().toPage(1);
+      await until('single cover', () => range() == (0, 1));
+      await show(const SizedBox());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

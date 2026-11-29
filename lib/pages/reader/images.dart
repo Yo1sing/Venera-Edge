@@ -62,10 +62,7 @@ class _ReaderImagesState extends State<_ReaderImages> {
         reader._loadedChapterSession = session;
         reader.isLoading = false;
         inProgress = false;
-        reader._page = reader._jumpToLastPageOnLoad
-            ? reader.maxPage
-            : reader.page.clamp(1, reader.maxPage);
-        reader._jumpToLastPageOnLoad = false;
+        reader.prepareSpreadLayout();
         reader.updateHistory();
       });
     } catch (e) {
@@ -126,7 +123,7 @@ class _ReaderImagesState extends State<_ReaderImages> {
           true;
       return _GalleryMode(
         key: Key(
-          '${reader.mode.key}_${reader.imagesPerPage}_${showComments}_$showCommentsAtEnd',
+          '${reader.mode.key}_${reader.imagesPerPage}_${reader.twoPageSpread}_${reader.showSingleImageOnFirstPage()}_${reader.imageGroupingOffset}_${reader.imageGroupingAnchor}_${reader.spreadLayoutRevision}_${showComments}_$showCommentsAtEnd',
         ),
       );
     }
@@ -150,15 +147,72 @@ class _GalleryModeState extends State<_GalleryMode>
 
   var photoViewControllers = <int, PhotoViewController>{};
 
+  late final int _chapterSession;
+  final _pendingSpreadSizes = <int, Size>{};
+  bool _spreadSizeUpdateScheduled = false;
+  Timer? _spreadSizeRetry;
+  final _spreadMetadataStreams = <int, (ImageStream, ImageStreamListener)>{};
+
+  void _queueSpreadSize(int index, Size size) {
+    if (!mounted || _chapterSession != reader._chapterSession) return;
+    if (reader.spreadImageSizes[index] == size ||
+        _pendingSpreadSizes[index] == size) {
+      return;
+    }
+    _pendingSpreadSizes[index] = size;
+    if (_spreadSizeUpdateScheduled) return;
+    _spreadSizeUpdateScheduled = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) => _flushSpreadSizes());
+    SchedulerBinding.instance.ensureVisualUpdate();
+  }
+
+  void _flushSpreadSizes() {
+    if (!mounted || _chapterSession != reader._chapterSession) return;
+    if (reader.isPageAnimating ||
+        (controller.hasClients &&
+            controller.position.isScrollingNotifier.value)) {
+      _spreadSizeRetry?.cancel();
+      _spreadSizeRetry = Timer(
+        const Duration(milliseconds: 50),
+        _flushSpreadSizes,
+      );
+      return;
+    }
+    _spreadSizeUpdateScheduled = false;
+    final sizes = Map<int, Size>.of(_pendingSpreadSizes);
+    _pendingSpreadSizes.clear();
+    if (sizes.isEmpty) return;
+    if (reader.applySpreadImageSizes(sizes)) {
+      reader.updateHistory();
+      context.readerScaffold.update();
+    } else {
+      setState(() {});
+    }
+  }
+
+  @override
+  void dispose() {
+    _spreadSizeRetry?.cancel();
+    keyRepeatTimer?.cancel();
+    for (final (stream, listener) in _spreadMetadataStreams.values) {
+      stream.removeListener(listener);
+    }
+    _spreadMetadataStreams.clear();
+    if (identical(reader._imageViewController, this)) {
+      reader._imageViewController = null;
+    }
+    controller.dispose();
+    for (final photo in photoViewControllers.values) {
+      photo.dispose();
+    }
+    super.dispose();
+  }
+
   late _ReaderState reader;
 
   bool get showChapterCommentsAtEnd => reader._shouldShowChapterCommentsAtEnd;
 
-  int get totalImagePages {
-    return !reader.showSingleImageOnFirstPage()
-        ? (reader.images!.length / reader.imagesPerPage).ceil()
-        : 1 + ((reader.images!.length - 1) / reader.imagesPerPage).ceil();
-  }
+  int get totalImagePages => reader.maxPage;
 
   int get totalPages => reader.totalPages;
 
@@ -175,42 +229,25 @@ class _GalleryModeState extends State<_GalleryMode>
   @override
   void initState() {
     reader = context.reader;
-    controller = PageController(initialPage: reader.page);
+    _chapterSession = reader._chapterSession;
+    controller = PageController(initialPage: reader.page, keepPage: false);
     reader._imageViewController = this;
     Future.microtask(() {
-      context.readerScaffold.setFloatingButton(0);
+      if (mounted) context.readerScaffold.setFloatingButton(0);
     });
     super.initState();
   }
 
   /// Get the range of images for the given page. [page] is 1-based.
-  (int start, int end) getPageImagesRange(int page) {
-    var imagesPerPage = reader.imagesPerPage;
-    if (reader.showSingleImageOnFirstPage()) {
-      if (page == 1) {
-        return (0, 1);
-      } else {
-        int startIndex = (page - 2) * imagesPerPage + 1;
-        int endIndex = math.min(
-          startIndex + imagesPerPage,
-          reader.images!.length,
-        );
-        return (startIndex, endIndex);
-      }
-    } else {
-      int startIndex = (page - 1) * imagesPerPage;
-      int endIndex = math.min(
-        startIndex + imagesPerPage,
-        reader.images!.length,
-      );
-      return (startIndex, endIndex);
-    }
-  }
+  (int start, int end) getPageImagesRange(int page) =>
+      reader.imageLayout.range(page);
 
   /// Get the image indices for current page. Returns null if no images.
   /// Returns a single index if only one image, or a range if multiple images.
   (int, int)? getCurrentPageImageRange() {
-    if (reader.images == null || reader.images!.isEmpty) {
+    if (reader.images == null ||
+        reader.images!.isEmpty ||
+        isChapterCommentsPage(reader.page)) {
       return null;
     }
     var (startIndex, endIndex) = getPageImagesRange(reader.page);
@@ -233,10 +270,42 @@ class _GalleryModeState extends State<_GalleryMode>
     if (isChapterCommentsPage(page)) return;
     var (startIndex, endIndex) = getPageImagesRange(page);
     for (int i = startIndex; i < endIndex; i++) {
-      shouldPreCache
-          ? _precacheImage(i + 1, context)
-          : _preDownloadImage(i + 1, context);
+      if (shouldPreCache && reader.twoPageSpread) {
+        _precacheSpreadImage(i);
+      } else if (shouldPreCache) {
+        _precacheImage(i + 1, context);
+      } else {
+        _preDownloadImage(i + 1, context);
+      }
     }
+  }
+
+  void _precacheSpreadImage(int index) {
+    if (_spreadMetadataStreams.containsKey(index)) return;
+    final stream = _createImageProvider(
+      index + 1,
+      context,
+    ).resolve(createLocalImageConfiguration(context));
+    late final ImageStreamListener listener;
+    void release() {
+      if (_spreadMetadataStreams[index]?.$2 != listener) return;
+      stream.removeListener(listener);
+      _spreadMetadataStreams.remove(index);
+    }
+
+    listener = ImageStreamListener((info, synchronous) {
+      _queueSpreadSize(
+        index,
+        Size(info.image.width.toDouble(), info.image.height.toDouble()),
+      );
+      // Match precacheImage's ownership and keep it alive through this frame.
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        info.dispose();
+        release();
+      });
+    }, onError: (Object error, StackTrace? stack) => release());
+    _spreadMetadataStreams[index] = (stream, listener);
+    stream.addListener(listener);
   }
 
   Widget _buildChapterCommentsPage() {
@@ -255,6 +324,12 @@ class _GalleryModeState extends State<_GalleryMode>
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => _buildGallery(constraints.biggest),
+    );
+  }
+
+  Widget _buildGallery(Size viewportSize) {
     return Listener(
       onPointerDown: (event) {
         fingers++;
@@ -267,10 +342,9 @@ class _GalleryModeState extends State<_GalleryMode>
       },
       onPointerMove: (event) {
         if (isLongPressing) {
-          var controller = photoViewControllers[reader.page]!;
-          Offset value = event.delta;
-          if (isLongPressing) {
-            controller.updateMultiple(position: controller.position + value);
+          final photo = photoViewControllers[reader.page];
+          if (photo != null) {
+            photo.updateMultiple(position: photo.position + event.delta);
           }
         }
       },
@@ -303,7 +377,7 @@ class _GalleryModeState extends State<_GalleryMode>
 
             photoViewControllers[index] ??= PhotoViewController();
 
-            if (reader.imagesPerPage == 1 || pageImages.length == 1) {
+            if (!reader.twoPageSpread && pageImages.length == 1) {
               return PhotoViewGalleryPageOptions(
                 filterQuality: FilterQuality.medium,
                 controller: photoViewControllers[index],
@@ -319,13 +393,17 @@ class _GalleryModeState extends State<_GalleryMode>
               );
             }
 
-            final viewportSize = MediaQuery.of(context).size;
             return PhotoViewGalleryPageOptions.customChild(
               childSize: viewportSize,
               controller: photoViewControllers[index],
               minScale: PhotoViewComputedScale.contained * 1.0,
               maxScale: PhotoViewComputedScale.covered * 10.0,
-              child: buildPageImages(pageImages, startIndex),
+              child: buildPageImages(
+                pageImages,
+                startIndex,
+                singleCover:
+                    index == 1 && reader.imageLayout.firstPageCount == 1,
+              ),
             );
           }
         },
@@ -354,8 +432,14 @@ class _GalleryModeState extends State<_GalleryMode>
           );
         },
         onPageChanged: (i) {
+          if (!mounted ||
+              !identical(reader._imageViewController, this) ||
+              _chapterSession != reader._chapterSession) {
+            return;
+          }
           if (i == 0) {
-            if (reader.isFirstChapterOfGroup || !reader.toPrevChapter(toLastPage: true)) {
+            if (reader.isFirstChapterOfGroup ||
+                !reader.toPrevChapter(toLastPage: true)) {
               controller.jumpToPage(1);
             }
           } else if (i == totalPages + 1) {
@@ -382,77 +466,105 @@ class _GalleryModeState extends State<_GalleryMode>
     );
   }
 
-  Widget buildPageImages(List<String> images, int startIndex) {
-    Axis axis = (reader.mode == ReaderMode.galleryTopToBottom)
+  Widget buildPageImages(
+    List<String> images,
+    int startIndex, {
+    bool singleCover = false,
+  }) {
+    if (reader.twoPageSpread) {
+      return _buildBookSpread(images, startIndex, singleCover: singleCover);
+    }
+    final axis = reader.mode == ReaderMode.galleryTopToBottom
         ? Axis.vertical
         : Axis.horizontal;
-
-    bool reverse = reader.mode == ReaderMode.galleryRightToLeft;
-    if (reverse) {
-      images = images.reversed.toList();
-    }
-
-    List<Widget> imageWidgets;
-
-    if (images.length == 2) {
-      imageWidgets = [
+    final reverse = reader.mode == ReaderMode.galleryRightToLeft;
+    // Keep the original image index when reversing visual order. Network
+    // sources can use that index to resolve an image request.
+    final slots = List<int>.generate(
+      images.length,
+      (i) => reverse ? images.length - 1 - i : i,
+    );
+    final children = <Widget>[];
+    for (var slot = 0; slot < slots.length; slot++) {
+      final imageIndex = slots[slot];
+      children.add(
         Expanded(
           child: ComicImage(
+            key: ValueKey('reader-spread-image-${startIndex + imageIndex + 1}'),
             width: double.infinity,
             height: double.infinity,
             image: _createImageProviderFromKey(
-              images[0],
+              images[imageIndex],
               context,
-              startIndex + 1,
+              startIndex + imageIndex + 1,
             ),
             fit: BoxFit.contain,
-            alignment: axis == Axis.vertical
-                ? Alignment.bottomCenter
-                : Alignment.centerRight,
+            alignment: slots.length != 2
+                ? Alignment.center
+                : axis == Axis.vertical
+                ? (slot == 0 ? Alignment.bottomCenter : Alignment.topCenter)
+                : (slot == 0 ? Alignment.centerRight : Alignment.centerLeft),
             onInit: (state) => imageStates.add(state),
             onDispose: (state) => imageStates.remove(state),
           ),
         ),
-        Expanded(
-          child: ComicImage(
-            width: double.infinity,
-            height: double.infinity,
-            image: _createImageProviderFromKey(
-              images[1],
-              context,
-              startIndex + 2,
-            ),
-            fit: BoxFit.contain,
-            alignment: axis == Axis.vertical
-                ? Alignment.topCenter
-                : Alignment.centerLeft,
-            onInit: (state) => imageStates.add(state),
-            onDispose: (state) => imageStates.remove(state),
-          ),
-        ),
-      ];
-    } else {
-      imageWidgets = images.map((imageKey) {
-        startIndex++;
-        ImageProvider imageProvider = _createImageProviderFromKey(
-          imageKey,
-          context,
-          startIndex,
-        );
-        return Expanded(
-          child: ComicImage(
-            image: imageProvider,
-            fit: BoxFit.contain,
-            onInit: (state) => imageStates.add(state),
-            onDispose: (state) => imageStates.remove(state),
-          ),
-        );
-      }).toList();
+      );
     }
-
     return axis == Axis.vertical
-        ? Column(children: imageWidgets)
-        : Row(children: imageWidgets);
+        ? Column(children: children)
+        : Row(children: children);
+  }
+
+  Widget _buildBookSpread(
+    List<String> images,
+    int startIndex, {
+    required bool singleCover,
+  }) {
+    var slots = List<int?>.generate(images.length, (i) => i);
+    if (slots.length == 1 &&
+        !reader.standaloneSpreadImages.contains(startIndex)) {
+      slots = singleCover ? [null, 0] : [0, null];
+    }
+    if (reader.mode == ReaderMode.galleryRightToLeft) {
+      slots = slots.reversed.toList();
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final rects = readerSpreadRects(constraints.biggest, [
+          for (final slot in slots)
+            slot == null ? null : reader.spreadImageSizes[startIndex + slot],
+        ]);
+        return Stack(
+          children: [
+            for (var i = 0; i < rects.length; i++)
+              Positioned.fromRect(
+                rect: rects[i],
+                child: slots[i] == null
+                    ? const SizedBox.expand(
+                        key: ValueKey('reader-spread-blank'),
+                      )
+                    : ComicImage(
+                        key: ValueKey(
+                          'reader-spread-image-${startIndex + slots[i]! + 1}',
+                        ),
+                        image: _createImageProviderFromKey(
+                          images[slots[i]!],
+                          context,
+                          startIndex + slots[i]! + 1,
+                        ),
+                        width: rects[i].width,
+                        height: rects[i].height,
+                        fit: BoxFit.contain,
+                        onImageSize: (size) =>
+                            _queueSpreadSize(startIndex + slots[i]!, size),
+                        onInit: imageStates.add,
+                        onDispose: imageStates.remove,
+                      ),
+              ),
+          ],
+        );
+      },
+    );
   }
 
   @override
@@ -478,7 +590,38 @@ class _GalleryModeState extends State<_GalleryMode>
       context.readerScaffold.addImageFavorite();
       return;
     }
-    var controller = photoViewControllers[reader.page]!;
+    final controller = photoViewControllers[reader.page];
+    final initial = controller?.getInitialScale?.call();
+    if (controller == null || initial == null) return;
+    if (reader.twoPageSpread) {
+      if ((controller.scale ?? initial) > initial * 1.05) {
+        controller.animateScale?.call(initial, Offset.zero);
+        return;
+      }
+      final (start, end) = getPageImagesRange(reader.page);
+      final viewport = context.findRenderObject();
+      if (end - start == 2 && viewport is RenderBox) {
+        for (final imageState in imageStates) {
+          final sourceIndex =
+              (imageState.widget.image as ReaderImageProvider).page - 1;
+          if (sourceIndex < start || sourceIndex >= end) continue;
+          final box = imageState.context.findRenderObject();
+          if (box is! RenderBox || !box.hasSize) continue;
+          if (!box.paintBounds.contains(box.globalToLocal(location))) continue;
+          final center = viewport.globalToLocal(
+            box.localToGlobal(box.size.center(Offset.zero)),
+          );
+          reader.focusSourceImage(sourceIndex);
+          final target =
+              initial * (viewport.size.width / box.size.width).clamp(1.0, 4.0);
+          controller.animateScale?.call(
+            target,
+            (viewport.size.center(Offset.zero) - center) * (target / initial),
+          );
+          return;
+        }
+      }
+    }
     controller.onDoubleClick?.call();
   }
 
@@ -487,8 +630,10 @@ class _GalleryModeState extends State<_GalleryMode>
     if (!appdata.settings['enableLongPressToZoom'] || fingers != 1) {
       return;
     }
-    var photoViewController = photoViewControllers[reader.page]!;
-    double target = photoViewController.getInitialScale!.call()! * 1.75;
+    final photoViewController = photoViewControllers[reader.page];
+    final initial = photoViewController?.getInitialScale?.call();
+    if (photoViewController == null || initial == null) return;
+    final target = initial * 1.75;
     var size = reader.size;
     Offset zoomPosition;
     if (appdata.settings['longPressZoomPosition'] != 'center') {
@@ -508,10 +653,10 @@ class _GalleryModeState extends State<_GalleryMode>
     if (!appdata.settings['enableLongPressToZoom'] || !isLongPressing) {
       return;
     }
-    var photoViewController = photoViewControllers[reader.page]!;
-    double target = photoViewController.getInitialScale!.call()!;
-    photoViewController.animateScale?.call(target);
     isLongPressing = false;
+    final photoViewController = photoViewControllers[reader.page];
+    final initial = photoViewController?.getInitialScale?.call();
+    if (initial != null) photoViewController?.animateScale?.call(initial);
   }
 
   Timer? keyRepeatTimer;
@@ -604,11 +749,10 @@ class _GalleryModeState extends State<_GalleryMode>
 
     for (var imageState in imageStates) {
       if ((imageState as _ComicImageState).containsPoint(offset)) {
-        var imageKey =
-            (imageState.widget.image as ReaderImageProvider).imageKey;
-        int index = reader.images!.indexOf(imageKey);
+        final provider = imageState.widget.image as ReaderImageProvider;
+        final index = provider.page - 1;
         if (index >= startIndex && index < endIndex) {
-          return imageKey;
+          return provider.imageKey;
         }
       }
     }

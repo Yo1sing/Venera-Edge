@@ -41,6 +41,11 @@ class _ReaderSettingsState extends State<ReaderSettings> {
     final comicId = widget.comicId;
     final sourceKey = widget.comicSource;
     final key = "$comicId@$sourceKey";
+    final mode = _effective('readerMode') as String;
+    final horizontalGallery =
+        mode == 'galleryLeftToRight' || mode == 'galleryRightToLeft';
+    final twoPageSpread =
+        horizontalGallery && _effective('readerTwoPageSpread') == true;
 
     bool isEnabledSpecificSettings =
         comicId != null &&
@@ -167,6 +172,22 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           comicSource: isEnabledSpecificSettings ? widget.comicSource : null,
           useDeviceSettings: useDeviceSpecificSettings,
         ).toSliver(),
+        SliverAnimatedVisibility(
+          visible: horizontalGallery,
+          child: _SwitchSetting(
+            title: 'Two-page spread'.tl,
+            subtitle:
+                'Show two pages side by side in portrait and landscape'.tl,
+            settingKey: 'readerTwoPageSpread',
+            onChanged: () {
+              setState(() {});
+              widget.onChanged?.call('readerTwoPageSpread');
+            },
+            comicId: isEnabledSpecificSettings ? widget.comicId : null,
+            comicSource: isEnabledSpecificSettings ? widget.comicSource : null,
+            useDeviceSettings: useDeviceSpecificSettings,
+          ),
+        ),
         _SliderSetting(
           title: "Auto page turning interval".tl,
           settingsIndex: "autoPageTurningInterval",
@@ -182,7 +203,7 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           useDeviceSettings: useDeviceSpecificSettings,
         ).toSliver(),
         SliverAnimatedVisibility(
-          visible: _effective('readerMode')!.startsWith('gallery'),
+          visible: mode.startsWith('gallery') && !twoPageSpread,
           child: _SliderSetting(
             title:
                 "The number of pic in screen for landscape (Only Gallery Mode)"
@@ -201,7 +222,7 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           ),
         ),
         SliverAnimatedVisibility(
-          visible: _effective('readerMode')!.startsWith('gallery'),
+          visible: mode.startsWith('gallery') && !twoPageSpread,
           child: _SliderSetting(
             title:
                 "The number of pic in screen for portrait (Only Gallery Mode)"
@@ -220,8 +241,9 @@ class _ReaderSettingsState extends State<ReaderSettings> {
         ),
         SliverAnimatedVisibility(
           visible:
-              _effective('readerMode')!.startsWith('gallery') &&
-              (_effective('readerScreenPicNumberForLandscape') > 1 ||
+              mode.startsWith('gallery') &&
+              (twoPageSpread ||
+                  _effective('readerScreenPicNumberForLandscape') > 1 ||
                   _effective('readerScreenPicNumberForPortrait') > 1),
           child: _SwitchSetting(
             title: "Show single image on first page".tl,
@@ -235,7 +257,7 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           ),
         ),
         SliverAnimatedVisibility(
-          visible: _effective('readerMode')!.startsWith('continuous'),
+          visible: mode.startsWith('continuous'),
           child: _SliderSetting(
             title: "Mouse scroll speed".tl,
             settingsIndex: "readerScrollSpeed",

@@ -272,6 +272,36 @@ class Settings with ChangeNotifier {
   dynamic getReaderSetting(String comicId, String sourceKey, String key) =>
       _resolveReaderSetting(key, comicKey: '$comicId@$sourceKey');
 
+  Map<int, String> getSpreadOverrides(
+    String sourceKey,
+    String comicId,
+    String chapterId,
+  ) {
+    final owner = jsonEncode([sourceKey, comicId, chapterId]);
+    final rules = _data['readerSpreadOverrides'][owner] as Map<String, dynamic>?;
+    if (rules == null) return {};
+    return rules.map((key, value) => MapEntry(int.parse(key), value as String));
+  }
+
+  void setSpreadOverrides(
+    String sourceKey,
+    String comicId,
+    String chapterId,
+    Map<int, String> rules,
+  ) {
+    final owner = jsonEncode([sourceKey, comicId, chapterId]);
+    _app._edit([
+      {
+        'scope': 'spread',
+        'owner': owner,
+        'previous': _data['readerSpreadOverrides'][owner],
+        'pages': {
+          for (final entry in rules.entries) '${entry.key}': entry.value,
+        },
+      },
+    ]);
+  }
+
   void setReaderSetting(
     String comicId,
     String sourceKey,

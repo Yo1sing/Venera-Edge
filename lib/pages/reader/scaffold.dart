@@ -252,7 +252,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       context.reader.cid,
       context.reader.type.sourceKey,
       context.reader.eid,
-      context.reader.page,
+      context.reader.currentSourcePage,
       context.reader.chapter,
     );
   }
@@ -392,6 +392,68 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     }
   }
 
+  Widget _spreadOptions(_ReaderState reader) {
+    return PopupMenuButton<VoidCallback>(
+      key: const Key('reader-spread-options'),
+      tooltip: 'Spread layout'.tl,
+      icon: const Icon(Icons.menu_book_outlined),
+      enabled: reader.canShiftImages,
+      onSelected: (apply) => apply(),
+      itemBuilder: (_) {
+        final chapter = reader.chapter;
+        final range = reader.imageLayout.range(reader.page);
+        final (start, end) = range;
+        VoidCallback apply(String? kind, [int? index]) => () {
+          if (!mounted ||
+              chapter != reader.chapter ||
+              !reader.canShiftImages ||
+              range != reader.imageLayout.range(reader.page)) {
+            return;
+          }
+          reader.setSpreadOverride(kind, imageIndex: index);
+        };
+        return [
+          if (end - start == 2)
+            CheckedPopupMenuItem(
+              value: apply('pair'),
+              checked: reader.joinedSpreadPairs.contains(start),
+              child: Text('Keep these pages as a spread'.tl),
+            ),
+          for (var index = start; index < end; index++) ...[
+            PopupMenuItem(
+              value: apply('spread', index),
+              child: Text('P${index + 1} · ${"Show image across both pages".tl}'),
+            ),
+            PopupMenuItem(
+              value: apply('page', index),
+              child: Text('P${index + 1} · ${"Treat image as one page".tl}'),
+            ),
+          ],
+          PopupMenuItem(
+            value: apply(null),
+            child: Text('Reset spread layout'.tl),
+          ),
+        ];
+      },
+    );
+  }
+
+  Widget _shiftImageButton(_ReaderState reader, {required bool forward}) {
+    final start = reader.imageLayout.range(reader.page).$1;
+    final enabled = reader.canShiftImages &&
+        (forward ? start < reader.images!.length - 1 : start > 0);
+    final vertical = reader.mode == ReaderMode.galleryTopToBottom;
+    final icon = vertical
+        ? (forward ? Icons.arrow_downward : Icons.arrow_upward)
+        : (forward != isReversed ? Icons.arrow_forward : Icons.arrow_back);
+    return IconButton(
+      key: Key(forward ? 'reader-next-image' : 'reader-previous-image'),
+      tooltip: forward ? 'Next image'.tl : 'Previous image'.tl,
+      icon: Icon(icon),
+      onPressed: enabled ? () => reader.shiftImage(forward ? 1 : -1) : null,
+    );
+  }
+
   Widget buildBottom() {
     final reader = context.reader;
     final hasChapterBefore =
@@ -406,6 +468,11 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     }
 
     final buttons = [
+      if (reader.twoPageSpread) _spreadOptions(reader),
+      if (reader.imagesPerPage > 1) ...[
+        _shiftImageButton(reader, forward: false),
+        _shiftImageButton(reader, forward: true),
+      ],
       Tooltip(
         message: "Collect the image".tl,
         child: IconButton(
@@ -532,6 +599,12 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           ),
           LayoutBuilder(
             builder: (context, constrains) {
+              if (constrains.maxWidth < buttons.length * kMinInteractiveDimension) {
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: buttons),
+                );
+              }
               final small = (constrains.maxWidth - buttons.length * 50) < 120;
               return Row(
                 children: [

@@ -486,6 +486,67 @@ mod tests {
     }
 
     #[test]
+    fn spread_settings_persist_per_chapter_and_respect_reader_scopes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = temp.path().to_str().unwrap();
+        let mode = "readerTwoPageSpread";
+        let rules = "readerSpreadOverrides";
+        let first = json!(["s", "comic", "章@1"]).to_string();
+        let second = json!(["s", "comic", "章@2"]).to_string();
+        let save = |changes: Value| -> Result<Value> {
+            Ok(serde_json::from_str(&edit(
+                directory,
+                serde_json::from_value(changes)?,
+            )?)?)
+        };
+        let change = |owner: &str, previous: Value, pages: Value| json!({"scope": "spread", "owner": owner, "previous": previous, "pages": pages});
+        let pinned = json!({"0":"page","1":"pair"});
+        assert_eq!(load(directory)?["settings"][mode], false);
+        save(json!([
+            {"scope":"global","key":mode,"change":{"action":"set","value":true}},
+            {"scope":"device","edit":{"key":"enabled","value":true}},
+            {"scope":"device","edit":{"key":mode,"value":false}},
+            {"scope":"comic","owner":"comic@s","edit":{"key":"enabled","value":true}},
+            {"scope":"comic","owner":"comic@s","edit":{"key":mode,"value":true}},
+            change(&first, Value::Null, pinned.clone())
+        ]))?;
+        save(json!([change(&second, Value::Null, json!({"3":"spread"}))]))?;
+        let saved = load(directory)?;
+        assert_eq!(
+            reader_setting(&saved["settings"], Some("comic@s"), mode),
+            true
+        );
+        assert_eq!(
+            reader_setting(&saved["settings"], Some("other@s"), mode),
+            false
+        );
+        assert_eq!(saved["settings"][rules][&first], pinned);
+        assert_eq!(saved["settings"][rules][&second], json!({"3":"spread"}));
+        let snapshot = sync_snapshot(saved.clone());
+        assert_eq!(
+            merge(json!({"settings":{}}), snapshot)?["settings"][rules],
+            saved["settings"][rules]
+        );
+
+        let conflict = save(json!([change(&first, Value::Null, json!({"0":"spread"}))]))?;
+        assert_eq!(conflict["rejected"].as_array().unwrap().len(), 1);
+        assert_eq!(load(directory)?["settings"][rules][&first], pinned);
+        save(json!([change(&first, pinned, json!({}))]))?;
+        let saved = load(directory)?;
+        assert!(saved["settings"][rules].get(&first).is_none());
+        assert_eq!(saved["settings"][rules][&second], json!({"3":"spread"}));
+        let restored = merge(
+            saved,
+            json!({"settings": {rules: {
+                (second.clone()): {"2":"pair","-1":"page","foo":"spread","4":"invalid"},
+                "invalidOwner": {"1":"pair"}
+            }}}),
+        )?;
+        assert_eq!(restored["settings"][rules], json!({(second): {"2":"pair"}}));
+        Ok(())
+    }
+
+    #[test]
     fn reader_edits_resolve_and_reset_in_scope_order() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let directory = temp.path().to_str().unwrap();

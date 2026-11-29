@@ -1,6 +1,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -39,6 +40,8 @@ import 'package:venera_edge/utils/data_sync.dart';
 import 'package:venera_edge/utils/ext.dart';
 import 'package:venera_edge/utils/file_type.dart';
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/reader_page_layout.dart';
+import 'package:venera_edge/utils/reader_spread_geometry.dart';
 import 'package:venera_edge/utils/tags_translation.dart';
 import 'package:venera_edge/utils/translations.dart';
 import 'package:venera_edge/utils/volume.dart';
@@ -116,7 +119,7 @@ class Reader extends StatefulWidget {
 }
 
 class _ReaderState extends State<Reader>
-    with _ReaderLocation, _ReaderWindow, _VolumeListener, _ImagePerPageHandler {
+    with _ReaderLocation, _ReaderWindow, _VolumeListener {
   @override
   void update() {
     if (mounted) setState(() {});
@@ -126,7 +129,11 @@ class _ReaderState extends State<Reader>
   bool get waterfallEnabled =>
       mode == ReaderMode.continuousTopToBottom &&
       maxChapter > 1 &&
-      appdata.settings.getReaderSetting(cid, type.sourceKey, 'readerWaterfall') ==
+      appdata.settings.getReaderSetting(
+            cid,
+            type.sourceKey,
+            'readerWaterfall',
+          ) ==
           true;
 
   @override
@@ -145,14 +152,271 @@ class _ReaderState extends State<Reader>
         : super.toPrevPage();
   }
 
-  /// The maximum page number for images only (excluding chapter comments page).
-  /// This is used for display purposes and history recording.
   @override
-  int get maxPage {
-    if (images == null) return 1;
-    return !showSingleImageOnFirstPage()
-        ? (images!.length / imagesPerPage).ceil()
-        : 1 + ((images!.length - 1) / imagesPerPage).ceil();
+  int get maxPage => imageLayout.pageCount;
+
+  ({int count, bool cover, bool spread}) _layoutSettings = (
+    count: 1,
+    cover: false,
+    spread: false,
+  );
+
+  bool get twoPageSpread => _layoutSettings.spread;
+  bool showSingleImageOnFirstPage() => _layoutSettings.cover;
+  int get imagesPerPage => _layoutSettings.count;
+
+  ({int count, bool cover, bool spread}) _readLayoutSettings() {
+    final source = type.sourceKey;
+    final spread =
+        (mode == ReaderMode.galleryLeftToRight ||
+            mode == ReaderMode.galleryRightToLeft) &&
+        appdata.settings.getReaderSetting(cid, source, 'readerTwoPageSpread') ==
+            true;
+    final cover =
+        appdata.settings.getReaderSetting(
+          cid,
+          source,
+          'showSingleImageOnFirstPage',
+        ) ==
+        true;
+    int count = 1;
+    if (spread) {
+      count = 2;
+    } else if (!mode.isContinuous) {
+      count = appdata.settings.getReaderSetting(
+        cid,
+        source,
+        isPortrait
+            ? 'readerScreenPicNumberForPortrait'
+            : 'readerScreenPicNumberForLandscape',
+      );
+    }
+    return (count: count, cover: cover, spread: spread);
+  }
+
+  bool get canShiftImages =>
+      _hasLoadedChapter &&
+      !isLoading &&
+      !isPageAnimating &&
+      !isOnChapterCommentsPage &&
+      imagesPerPage > 1;
+
+  final spreadImageSizes = <int, Size>{};
+  Map<int, String> _spreadOverrides = {};
+  int imageGroupingOffset = 0;
+  int? imageGroupingAnchor;
+  int spreadLayoutRevision = 0;
+  int? _preparedChapter;
+  int? _requestedSourcePage;
+  int _sourcePage = 1;
+
+  /// The original, one-based image to retain when the visible group changes.
+  int get currentSourcePage => _sourcePage;
+
+  Set<int> get standaloneSpreadImages => {
+    for (final entry in spreadImageSizes.entries)
+      if (isWideReaderImage(entry.value) &&
+          _spreadOverrides[entry.key] != 'page')
+        entry.key,
+    for (final entry in _spreadOverrides.entries)
+      if (entry.value == 'spread') entry.key,
+  };
+
+  Set<int> get joinedSpreadPairs => {
+    for (final entry in _spreadOverrides.entries)
+      if (entry.value == 'pair') entry.key,
+  };
+
+  Object? _layoutKey;
+  late ReaderPageLayout _layout;
+
+  ReaderPageLayout get imageLayout {
+    final (:count, :cover, :spread) = _layoutSettings;
+    final key = (
+      images?.length,
+      count,
+      cover,
+      spread,
+      imageGroupingOffset,
+      imageGroupingAnchor,
+      spreadLayoutRevision,
+    );
+    if (_layoutKey != key) {
+      _layoutKey = key;
+      _layout = ReaderPageLayout(
+        imageCount: images?.length ?? 0,
+        imagesPerPage: count,
+        singleCover: cover,
+        offset: imageGroupingOffset,
+        anchor: spread ? imageGroupingAnchor : null,
+        standaloneImages: spread ? standaloneSpreadImages : const {},
+        joinedPairs: spread ? joinedSpreadPairs : const {},
+      );
+    }
+    return _layout;
+  }
+
+  String get _chapterPositionKey =>
+      'readerSpreadPosition:${jsonEncode([type.sourceKey, cid, eid])}';
+
+  void _saveChapterPosition() {
+    // No layout is prepared for intermediate chapters in the continuous waterfall.
+    if (!_hasLoadedChapter || _preparedChapter != chapter) return;
+    final key = _chapterPositionKey;
+    final old = appdata.implicitData[key];
+    if (imagesPerPage <= 1 && old == null) return;
+    final position = <String, int>{
+      'image': currentSourcePage,
+      if (imageGroupingOffset != 0) 'offset': imageGroupingOffset,
+      if (imageGroupingAnchor != null) 'anchor': imageGroupingAnchor!,
+    };
+    if (old is Map && mapEquals(old, position)) return;
+    appdata.setImplicitData(key, position);
+    appdata.writeImplicitData();
+  }
+
+  /// A gallery is built only after its chapter's original images are available.
+  void prepareSpreadLayout() {
+    _preparedChapter = chapter;
+    spreadImageSizes.clear();
+    _spreadOverrides = appdata.settings.getSpreadOverrides(
+      type.sourceKey,
+      cid,
+      eid,
+    );
+    final length = images!.length;
+    final saved = appdata.implicitData[_chapterPositionKey];
+    final savedOffset = saved is Map ? saved['offset'] : null;
+    final savedAnchor = saved is Map ? saved['anchor'] : null;
+    final savedImage = saved is Map ? saved['image'] : null;
+    imageGroupingOffset = savedOffset is int && savedOffset >= 0
+        ? savedOffset
+        : 0;
+    imageGroupingAnchor =
+        savedAnchor is int && savedAnchor >= 0 && savedAnchor < length
+        ? savedAnchor
+        : null;
+    spreadLayoutRevision++;
+    _sourcePage = _jumpToLastPageOnLoad
+        ? length
+        : (_requestedSourcePage ?? (savedImage is int ? savedImage : 1)).clamp(
+            1,
+            length,
+          );
+    _requestedSourcePage = null;
+    _jumpToLastPageOnLoad = false;
+    _page = imageLayout.pageForImage(currentSourcePage);
+  }
+
+  void _checkImagesPerPageChange() {
+    final previous = _layoutSettings;
+    _layoutSettings = _readLayoutSettings();
+    if (previous == _layoutSettings || !_hasLoadedChapter) return;
+    if (_preparedChapter != chapter) {
+      // Continuous reading may already have entered another chapter.
+      _requestedSourcePage = currentSourcePage;
+      prepareSpreadLayout();
+    } else {
+      final wasComments = _page > _layout.pageCount;
+      spreadLayoutRevision++;
+      _page = wasComments && _shouldShowChapterCommentsAtEnd
+          ? maxPage + 1
+          : imageLayout.pageForImage(currentSourcePage);
+    }
+    _cancelPageAnimation();
+  }
+
+  bool applySpreadImageSizes(Map<int, Size> sizes) {
+    if (!twoPageSpread || !_hasLoadedChapter || _preparedChapter != chapter) {
+      return false;
+    }
+    final oldStandalone = standaloneSpreadImages;
+    final wasComments = isOnChapterCommentsPage;
+    final wasAtEnd = _atBookEnd;
+    spreadImageSizes.addAll(sizes);
+    if (setEquals(oldStandalone, standaloneSpreadImages)) {
+      if (!wasAtEnd && _atBookEnd) updateHistory();
+      return false;
+    }
+    spreadLayoutRevision++;
+    _page = wasComments
+        ? maxPage + 1
+        : imageLayout.pageForImage(currentSourcePage);
+    _cancelPageAnimation();
+    update();
+    return true;
+  }
+
+  void focusSourceImage(int index) {
+    final (start, end) = imageLayout.range(page);
+    if (!twoPageSpread || index < start || index >= end) return;
+    _sourcePage = index + 1;
+    updateHistory();
+  }
+
+  void shiftImage(int delta) {
+    if (!canShiftImages) return;
+    final layout = imageLayout;
+    final start = layout.range(page).$1;
+    final target = (start + delta).clamp(0, images!.length - 1);
+    if (target == start) return;
+    // At the cover, shifting forward first fills the available slots.
+    if (start == 0 && delta > 0 && layout.firstPageCount < imagesPerPage) {
+      imageGroupingOffset = (imageGroupingOffset + 1) % imagesPerPage;
+      imageGroupingAnchor = null;
+      _sourcePage = 1;
+    } else {
+      imageGroupingOffset = target == 0 && layout.singleCover
+          ? (imageGroupingOffset + 1) % imagesPerPage
+          : layout.offsetForStart(target);
+      imageGroupingAnchor = twoPageSpread ? target : null;
+      _sourcePage = target + 1;
+    }
+    _applyManualLayout();
+  }
+
+  void setSpreadOverride(String? kind, {int? imageIndex}) {
+    if (!twoPageSpread || !canShiftImages) return;
+    final (start, end) = imageLayout.range(page);
+    final target = imageIndex ?? start;
+    if (target < start ||
+        target >= end ||
+        (kind == 'pair' && end - start != 2) ||
+        (kind != null && !const {'pair', 'page', 'spread'}.contains(kind))) {
+      return;
+    }
+    final saved = appdata.settings.getSpreadOverrides(type.sourceKey, cid, eid);
+    final overrides = Map.of(saved);
+    if (kind == null) {
+      for (var index = start; index < end; index++) {
+        overrides.remove(index);
+      }
+      // Auto layout releases the manual alignment as well as the page overrides.
+      imageGroupingOffset = 0;
+      imageGroupingAnchor = null;
+    } else if (kind == 'pair') {
+      if (overrides[start - 1] == 'pair') overrides.remove(start - 1);
+      overrides.remove(start + 1);
+      overrides[start] = kind;
+    } else {
+      if (overrides[target - 1] == 'pair') overrides.remove(target - 1);
+      overrides[target] = kind;
+    }
+    if (!mapEquals(overrides, saved)) {
+      appdata.settings.setSpreadOverrides(type.sourceKey, cid, eid, overrides);
+      unawaited(appdata.saveData());
+    }
+    _spreadOverrides = overrides;
+    if (imageIndex != null) _sourcePage = target + 1;
+    _applyManualLayout();
+  }
+
+  void _applyManualLayout() {
+    spreadLayoutRevision++;
+    _page = imageLayout.pageForImage(currentSourcePage);
+    _saveChapterPosition();
+    updateHistory();
+    update();
   }
 
   /// Total pages including chapter comments page (used for internal page control).
@@ -164,7 +428,6 @@ class _ReaderState extends State<Reader>
   }
 
   /// Whether the current page is the chapter comments page.
-  @override
   bool get isOnChapterCommentsPage {
     return _shouldShowChapterCommentsAtEnd && _page > maxPage;
   }
@@ -202,13 +465,10 @@ class _ReaderState extends State<Reader>
 
   String get eid => widget.chapters?.ids.elementAtOrNull(chapter - 1) ?? '0';
 
-  @override
   List<String>? images;
 
-  @override
   late ReaderMode mode;
 
-  @override
   bool get isPortrait =>
       MediaQuery.of(context).orientation == Orientation.portrait;
 
@@ -221,10 +481,10 @@ class _ReaderState extends State<Reader>
 
   @override
   void initState() {
-    page = widget.initialPage ?? 1;
-    if (page < 1) {
-      page = 1;
-    }
+    // A chapter selected from the contents may have its own saved spread.
+    // An explicit history, bookmark or start-over page takes precedence.
+    _requestedSourcePage =
+        widget.initialPage ?? (widget.initialChapter == null ? 1 : null);
     chapter = widget.initialChapter ?? 1;
     if (chapter < 1) {
       chapter = 1;
@@ -234,13 +494,6 @@ class _ReaderState extends State<Reader>
         chapter += widget.chapters!.getGroupByIndex(i).length;
       }
     }
-    if (widget.initialPage != null) {
-      page = widget.initialPage!;
-      if (page < 1) {
-        page = 1;
-      }
-    }
-    // mode = ReaderMode.fromKey(appdata.settings['readerMode']);
     mode = ReaderMode.fromKey(
       appdata.settings.getReaderSetting(cid, type.sourceKey, 'readerMode'),
     );
@@ -266,18 +519,9 @@ class _ReaderState extends State<Reader>
     super.initState();
   }
 
-  bool _isInitialized = false;
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_isInitialized) {
-      initImagesPerPage(widget.initialPage ?? 1);
-      _isInitialized = true;
-    } else {
-      // For orientation changed
-      _checkImagesPerPageChange();
-    }
     initReaderWindow();
   }
 
@@ -306,11 +550,14 @@ class _ReaderState extends State<Reader>
     if (isFullscreen) {
       fullscreen();
     }
+    _saveChapterPosition();
     autoPageTurningTimer?.cancel();
     focusNode.dispose();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     stopVolumeEvent();
-    final pendingHistory = _updateHistoryTimer?.isActive == true ? history : null;
+    final pendingHistory = _updateHistoryTimer?.isActive == true
+        ? history
+        : null;
     _updateHistoryTimer?.cancel();
     Future.microtask(() {
       if (pendingHistory != null) HistoryManager().addHistory(pendingHistory);
@@ -356,6 +603,15 @@ class _ReaderState extends State<Reader>
 
   @override
   void onPageChanged() {
+    if (!_hasLoadedChapter) return;
+    final (start, end) = imageLayout.range(page.clamp(1, maxPage));
+    // Keep the focused half if Flutter reports the same screen a second time.
+    if (isOnChapterCommentsPage || _sourcePage <= start || _sourcePage > end) {
+      _sourcePage =
+          isOnChapterCommentsPage || (!twoPageSpread && page >= maxPage)
+          ? images!.length
+          : start + 1;
+    }
     updateHistory();
   }
 
@@ -367,32 +623,33 @@ class _ReaderState extends State<Reader>
   bool _removedCompletedBook = false;
   bool get _hasLoadedChapter =>
       _loadedChapterSession == _chapterSession && images?.isNotEmpty == true;
-  bool get _atBookEnd =>
-      _hasLoadedChapter && chapter == maxChapter && page == maxPage;
+  bool get _atBookEnd {
+    if (!_hasLoadedChapter || chapter != maxChapter || page != maxPage) {
+      return false;
+    }
+    if (!twoPageSpread || currentSourcePage == images!.length) return true;
+    // A provisional last pair can split into two screens when its images decode.
+    final start = imageLayout.range(page).$1;
+    return _spreadOverrides[start] == 'pair' ||
+        (spreadImageSizes.containsKey(start) &&
+            spreadImageSizes.containsKey(start + 1));
+  }
 
   void updateHistory() {
-    if (!_removedCompletedBook && _atBookEnd &&
-        appdata.settings.getReaderSetting(cid, type.sourceKey, 'removeReadLaterOnComplete') == true) {
+    if (!_hasLoadedChapter) return;
+    if (!_removedCompletedBook &&
+        _atBookEnd &&
+        appdata.settings.getReaderSetting(
+              cid,
+              type.sourceKey,
+              'removeReadLaterOnComplete',
+            ) ==
+            true) {
       ReadLaterManager().remove(cid, type);
       _removedCompletedBook = true;
     }
     if (history != null) {
-      // page >= maxPage handles both last image page and chapter comments page
-      if (page >= maxPage) {
-        /// Record the last image of chapter
-        history!.page = images?.length ?? 1;
-      } else {
-        /// Record the first image of the page
-        if (!showSingleImageOnFirstPage() || imagesPerPage == 1) {
-          history!.page = (page - 1) * imagesPerPage + 1;
-        } else {
-          if (page == 1) {
-            history!.page = 1;
-          } else {
-            history!.page = (page - 2) * imagesPerPage + 2;
-          }
-        }
-      }
+      history!.page = currentSourcePage;
       history!.maxPage = images?.length ?? 1;
       if (_hasLoadedChapter) {
         history!.bookCompleted = history!.bookCompleted == true || _atBookEnd;
@@ -415,10 +672,17 @@ class _ReaderState extends State<Reader>
       history!.time = DateTime.now();
       _updateHistoryTimer?.cancel();
       _updateHistoryTimer = Timer(const Duration(seconds: 1), () {
+        _saveChapterPosition();
         HistoryManager().addHistoryAsync(history!);
         _updateHistoryTimer = null;
       });
     }
+  }
+
+  @override
+  void beforeChapterChange({required bool resume}) {
+    _saveChapterPosition();
+    _requestedSourcePage = resume ? null : 1;
   }
 
   bool get isFirstChapterOfGroup =>
@@ -449,142 +713,6 @@ class _ReaderState extends State<Reader>
   Size get size {
     var renderBox = context.findRenderObject() as RenderBox;
     return renderBox.size;
-  }
-}
-
-abstract mixin class _ImagePerPageHandler {
-  late int _lastImagesPerPage;
-
-  late bool _lastOrientation;
-  
-  /// Track if we were on the chapter comments page before orientation change
-  bool _wasOnCommentsPage = false;
-
-  bool get isPortrait;
-
-  int get page;
-
-  set page(int value);
-
-  ReaderMode get mode;
-
-  String get cid;
-
-  ComicType get type;
-  
-  /// Whether the current page is the chapter comments page
-  bool get isOnChapterCommentsPage;
-  
-  /// Get the max page (excluding comments page)
-  int get maxPage;
-  
-  /// Get images list for calculating maxPage
-  List<String>? get images;
-
-  void initImagesPerPage(int initialPage) {
-    _lastImagesPerPage = imagesPerPage;
-    _lastOrientation = isPortrait;
-    _wasOnCommentsPage = false;
-    if (imagesPerPage != 1) {
-      if (showSingleImageOnFirstPage()) {
-        page = ((initialPage - 1) / imagesPerPage).ceil() + 1;
-      } else {
-        page = (initialPage / imagesPerPage).ceil();
-      }
-    }
-  }
-
-  bool showSingleImageOnFirstPage() => appdata.settings.getReaderSetting(
-    cid,
-    type.sourceKey,
-    'showSingleImageOnFirstPage',
-  );
-
-  /// The number of images displayed on one screen
-  int get imagesPerPage {
-    if (mode.isContinuous) return 1;
-    if (isPortrait) {
-      return appdata.settings.getReaderSetting(
-            cid,
-            type.sourceKey,
-            'readerScreenPicNumberForPortrait',
-          ) ??
-          1;
-    } else {
-      return appdata.settings.getReaderSetting(
-            cid,
-            type.sourceKey,
-            'readerScreenPicNumberForLandscape',
-          ) ??
-          1;
-    }
-  }
-  
-  /// Calculate maxPage with a specific imagesPerPage value
-  int _calcMaxPage(int imagesPerPageValue) {
-    if (images == null) return 1;
-    return !showSingleImageOnFirstPage()
-        ? (images!.length / imagesPerPageValue).ceil()
-        : 1 + ((images!.length - 1) / imagesPerPageValue).ceil();
-  }
-
-  /// Check if the number of images per page has changed
-  void _checkImagesPerPageChange() {
-    int currentImagesPerPage = imagesPerPage;
-    bool currentOrientation = isPortrait;
-
-    if (_lastImagesPerPage != currentImagesPerPage ||
-        _lastOrientation != currentOrientation) {
-      // Calculate old maxPage using old imagesPerPage to correctly determine
-      // if we were on the comments page before the orientation change
-      int oldMaxPage = _calcMaxPage(_lastImagesPerPage);
-      _wasOnCommentsPage = page > oldMaxPage;
-      
-      _adjustPageForImagesPerPageChange(
-        _lastImagesPerPage,
-        currentImagesPerPage,
-      );
-      _lastImagesPerPage = currentImagesPerPage;
-      _lastOrientation = currentOrientation;
-    }
-  }
-
-  /// Adjust the page number when the number of images per page changes
-  void _adjustPageForImagesPerPageChange(
-    int oldImagesPerPage,
-    int newImagesPerPage,
-  ) {
-    int previousImageIndex = 1;
-    if (!showSingleImageOnFirstPage() || oldImagesPerPage == 1) {
-      previousImageIndex = (page - 1) * oldImagesPerPage + 1;
-    } else {
-      if (page == 1) {
-        previousImageIndex = 1;
-      } else {
-        previousImageIndex = (page - 2) * oldImagesPerPage + 2;
-      }
-    }
-
-    int newPage;
-    if (newImagesPerPage != 1) {
-      if (showSingleImageOnFirstPage()) {
-        newPage = ((previousImageIndex - 1) / newImagesPerPage).ceil() + 1;
-      } else {
-        newPage = (previousImageIndex / newImagesPerPage).ceil();
-      }
-    } else {
-      newPage = previousImageIndex;
-    }
-
-    // Clamp to valid range (1 to maxPage)
-    newPage = newPage.clamp(1, maxPage);
-    
-    // If we were on the comments page, stay on the comments page
-    if (_wasOnCommentsPage) {
-      page = maxPage + 1;
-    } else {
-      page = newPage;
-    }
   }
 }
 
@@ -694,6 +822,13 @@ abstract mixin class _ReaderLocation {
   }
 
   int _animationCount = 0;
+  int _navigationId = 0;
+
+  void _cancelPageAnimation() {
+    _navigationId++;
+    _animationCount = 0;
+    _pendingPage = null;
+  }
 
   bool toPage(int page) {
     final controller = _imageViewController;
@@ -707,7 +842,9 @@ abstract mixin class _ReaderLocation {
         _pendingPage = page;
         _animationCount++;
         update();
+        final navigation = _navigationId;
         controller.animateToPage(page).whenComplete(() {
+          if (navigation != _navigationId) return;
           _animationCount--;
           if (_pendingPage == page) {
             _pendingPage = null;
@@ -750,18 +887,23 @@ abstract mixin class _ReaderLocation {
   /// Returns true if the chapter is changed
   bool toNextChapter() {
     final next = adjacentChapter(chapter, forward: true);
-    return next != null && toChapter(next);
+    return next != null && toChapter(next, resume: false);
   }
 
   /// Returns true if the chapter is changed
   /// If [toLastPage] is true, the page will be set to the last page of the previous chapter.
   bool toPrevChapter({bool toLastPage = false}) {
     final previous = adjacentChapter(chapter, forward: false);
-    return previous != null && toChapter(previous, toLastPage: toLastPage);
+    return previous != null &&
+        toChapter(previous, toLastPage: toLastPage, resume: false);
   }
 
-  bool toChapter(int c, {bool toLastPage = false}) {
+  void beforeChapterChange({required bool resume});
+
+  bool toChapter(int c, {bool toLastPage = false, bool resume = true}) {
     if (_validateChapter(c) && !isLoading) {
+      beforeChapterChange(resume: resume);
+      _cancelPageAnimation();
       _chapterSession++;
       chapter = c;
       _page = 1;
@@ -784,19 +926,18 @@ abstract mixin class _ReaderLocation {
         type.sourceKey,
         'autoPageTurningInterval',
       );
-      autoPageTurningTimer = Timer.periodic(
-        Duration(seconds: interval),
-        (timer) {
-          final controller = _imageViewController;
-          if (controller is _WaterfallModeState) {
-            if (!toNextPage() && controller.isAtEnd) timer.cancel();
-          } else {
-            if (page == maxPage) timer.cancel();
-            toNextPage();
-          }
-          if (!timer.isActive) autoPageTurningTimer = null;
-        },
-      );
+      autoPageTurningTimer = Timer.periodic(Duration(seconds: interval), (
+        timer,
+      ) {
+        final controller = _imageViewController;
+        if (controller is _WaterfallModeState) {
+          if (!toNextPage() && controller.isAtEnd) timer.cancel();
+        } else {
+          if (page == maxPage) timer.cancel();
+          toNextPage();
+        }
+        if (!timer.isActive) autoPageTurningTimer = null;
+      });
     }
   }
 }

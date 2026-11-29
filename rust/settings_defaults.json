@@ -22,6 +22,8 @@
   "defaultSearchTarget": null,
   "autoPageTurningInterval": 5,
   "readerMode": "galleryLeftToRight",
+  "readerTwoPageSpread": false,
+  "readerSpreadOverrides": {},
   "readerWaterfall": false,
   "readerScreenPicNumberForLandscape": 1,
   "readerScreenPicNumberForPortrait": 1,
