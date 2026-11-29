@@ -138,15 +138,7 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
       return;
     }
     if (context.reader.mode.key.startsWith('gallery')) {
-      if (forward) {
-        if (!context.reader.toNextPage() && !context.reader.isLastChapterOfGroup) {
-          context.reader.toNextChapter();
-        }
-      } else {
-        if (!context.reader.toPrevPage() && !context.reader.isFirstChapterOfGroup) {
-          context.reader.toPrevChapter(toLastPage: true);
-        }
-      }
+      context.reader.turnPage(forward: forward);
     }
   }
 
@@ -226,13 +218,11 @@ class _ReaderGestureDetectorState extends AutomaticGlobalState<_ReaderGestureDet
           isBottom = true;
         }
         bool isCenter = false;
-        var prev = () => context.reader.toPrevPage();
-        var next = () => context.reader.toNextPage();
-        if (appdata.settings.getReaderSetting(
-            reader.cid, reader.type.sourceKey, 'reverseTapToTurnPages')) {
-          prev = () => context.reader.toNextPage();
-          next = () => context.reader.toPrevPage();
-        }
+        final reversed = appdata.settings.getReaderSetting(
+          reader.cid, reader.type.sourceKey, 'reverseTapToTurnPages',
+        ) == true;
+        void prev() => reader.turnPage(forward: reversed);
+        void next() => reader.turnPage(forward: !reversed);
         switch (context.reader.mode) {
           case ReaderMode.galleryLeftToRight:
           case ReaderMode.continuousLeftToRight:

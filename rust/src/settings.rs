@@ -578,6 +578,42 @@ mod tests {
     }
 
     #[test]
+    fn chapter_orders_persist_independently_and_filter_invalid_synced_values() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let directory = temp.path().to_str().unwrap();
+        let display = "comicChapterOrder";
+        let reading = "comicChapterReadingOrder";
+        let hidden = "hideDuplicateChapters";
+        for change in [
+            json!({"scope":"chapterOrder","owner":"a@s","order":"titleAscending","reading":false}),
+            json!({"scope":"chapterOrder","owner":"b@s","order":"reverse","reading":false}),
+            json!({"scope":"chapterOrder","owner":"a@s","order":"automatic","reading":true}),
+            json!({"scope":"comic","owner":"a@s","edit":{"key":"enabled","value":true}}),
+            json!({"scope":"comic","owner":"a@s","edit":{"key":hidden,"value":false}}),
+        ] {
+            edit(directory, serde_json::from_value(json!([change]))?)?;
+        }
+        let saved = load(directory)?;
+        let settings = &saved["settings"];
+        assert_eq!(
+            settings[display],
+            json!({"a@s":"titleAscending","b@s":"reverse"})
+        );
+        assert_eq!(settings[reading], json!({"a@s":"automatic"}));
+        assert_eq!(reader_setting(settings, Some("a@s"), hidden), false);
+        assert_eq!(reader_setting(settings, Some("b@s"), hidden), true);
+        let restored = merge(json!({"settings":{}}), sync_snapshot(saved.clone()))?;
+        assert_eq!(restored["settings"][display], settings[display]);
+        assert_eq!(restored["settings"][reading], settings[reading]);
+        let restored = merge(
+            saved,
+            json!({"settings":{ reading:{"a@s":"reverse","b@s":"titleAscending","":"source"} }}),
+        )?;
+        assert_eq!(restored["settings"][reading], json!({"a@s":"reverse"}));
+        Ok(())
+    }
+
+    #[test]
     fn spread_settings_persist_per_chapter_and_respect_reader_scopes() -> Result<()> {
         let temp = tempfile::tempdir()?;
         let directory = temp.path().to_str().unwrap();

@@ -1,7 +1,7 @@
 part of 'reader.dart';
 
 class _WaterfallMode extends _ContinuousMode {
-  const _WaterfallMode();
+  const _WaterfallMode({super.key, required super.alignEnd});
 
   @override
   State<_ContinuousMode> createState() => _WaterfallModeState();
@@ -54,10 +54,16 @@ class _WaterfallModeState extends _ContinuousModeState {
     return 1;
   }
 
-  int? _adjacentChapter(bool forward) => reader.adjacentChapterInGroup(
-    (forward ? _chapters.last : _chapters.first).number,
-    forward: forward,
-  );
+  int? _adjacentChapter(bool forward) {
+    final target = reader.adjacentChapter(
+      (forward ? _chapters.last : _chapters.first).number,
+      forward: forward,
+    );
+    if (target == null || _chapters.any((chapter) => chapter.number == target)) {
+      return null;
+    }
+    return target;
+  }
 
   List<ItemPosition> _visibleRows() =>
       itemPositionsListener.itemPositions.value
@@ -228,7 +234,7 @@ class _WaterfallModeState extends _ContinuousModeState {
         }
       }
 
-      if (_chapters.last.number == reader.maxChapter && isAtEnd &&
+      if (reader.isFinalChapter(_chapters.last.number) && isAtEnd &&
           visible.any((item) => item.index == itemCount - 2 && item.itemTrailingEdge <= 1.001)) {
         current = (_chapters.last, _chapters.last.images.length);
       }
@@ -243,36 +249,16 @@ class _WaterfallModeState extends _ContinuousModeState {
 
       if (visible.first.index <= 2) _loadAdjacent(false);
       if (visible.last.index >= itemCount - 3) _loadAdjacent(true);
+      _recordEndIfReached();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
 
-  bool get isAtEnd =>
-      _adjacentChapter(true) == null &&
-      _scrollController?.hasClients == true &&
-      scrollController.position.extentAfter <= 0.5;
+  @override
+  bool get isAtEnd => _adjacentChapter(true) == null && super.isAtEnd;
 
-  bool scrollByViewport({required bool forward}) {
-    if (_restoringAnchor || _scrollController?.hasClients != true) return false;
-    final position = scrollController.position;
-    final delta = position.viewportDimension * 0.9 * (forward ? 1 : -1);
-    final target = (position.pixels + delta).clamp(
-      position.minScrollExtent,
-      position.maxScrollExtent,
-    );
-    if ((target - position.pixels).abs() <= 0.5) return false;
-    _futurePosition = null;
-    if (reader.enablePageAnimation(reader.cid, reader.type)) {
-      position.animateTo(
-        target,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.ease,
-      );
-    } else {
-      position.jumpTo(target);
-    }
-    return true;
-  }
+  @override
+  bool get _canTurn => !_restoringAnchor && super._canTurn;
 
   @override
   bool get swipeToChangeChapter => false;

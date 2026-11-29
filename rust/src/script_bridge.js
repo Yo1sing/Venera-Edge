@@ -138,16 +138,58 @@ globalThis.__venera = (() => {
         return sendNative({method: 'load_setting', key, setting_key, definition: descriptor(field)});
     }
 
+    const chapterLoads = new Map();
+    function chapterPageKey(url) {
+        if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return null;
+        const [path, ...query] = url.split('#', 1)[0].split('?');
+        return [path.replace(/\/+$/, ''), ...query].join('?');
+    }
+
+    async function loadChapter(source, comic, episode) {
+        const key = chapterPageKey(episode);
+        const scope = chapterLoads.get(key) ?? {active: 0, ambiguous: false};
+        if (key) {
+            if (scope.active > 0) scope.ambiguous = true;
+            scope.active++;
+            chapterLoads.set(key, scope);
+        }
+        try {
+            const result = await ComicSource.sources[source].comic.loadEp(comic, episode);
+            return {images: result.images, navigation: scope.ambiguous ? null : scope.links ?? null};
+        } finally {
+            if (key) {
+                scope.active--;
+                if (scope.active === 0) chapterLoads.delete(key);
+            }
+        }
+    }
+
+    async function requestChapterPage(message, scope) {
+        const response = await sendNative({...message, _chapterLinks: true});
+        const links = response._chapterLinks ?? null;
+        delete response._chapterLinks;
+        if (response.status >= 200 && response.status < 300) {
+            if (scope.links === undefined) scope.links = links;
+            else if (scope.links?.previous !== links?.previous || scope.links?.next !== links?.next)
+                scope.ambiguous = true;
+        }
+        return response;
+    }
+
     globalThis.sendMessage = message => {
         if (message.method === 'load_setting') {
             return readSetting(message.key, message.setting_key, definitions(message.key)?.[message.setting_key]);
         }
         if (message.method === 'edit_source_setting') throw new Error('Source settings are read-only to scripts');
+        if (chapterLoads.size && message.method === 'http' && message.http_method === 'GET') {
+            const scope = chapterLoads.get(chapterPageKey(message.url));
+            if (scope && !scope.ambiguous) return requestChapterPage(message, scope);
+        }
         return sendNative(message);
     };
 
     return {
-        pack, unpack,
+        pack, unpack, loadChapter,
         rememberSettings, forgetSettings,
         sourceSettings: key => Object.fromEntries(Object.entries(definitions(key) ?? {}).map(([name, field]) =>
             [name, {...field, effectiveValue: readSetting(key, name, field)}])),

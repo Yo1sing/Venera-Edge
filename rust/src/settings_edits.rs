@@ -31,6 +31,11 @@ pub enum Edit {
         previous: Option<Value>,
         pages: Value,
     },
+    ChapterOrder {
+        owner: String,
+        reading: bool,
+        order: String,
+    },
     WebDav {
         previous: Value,
         previous_exclusions: String,
@@ -176,8 +181,32 @@ fn normalized_spread_overrides(value: &Value) -> Option<Value> {
     Some(Value::Object(owners))
 }
 
+fn chapter_orders(key: &str) -> &'static [&'static str] {
+    if key == "comicChapterReadingOrder" {
+        &["automatic", "source", "reverse"]
+    } else {
+        &["source", "reverse", "titleAscending", "titleDescending"]
+    }
+}
+
+fn normalized_chapter_orders(key: &str, value: &Value) -> Option<Value> {
+    let orders = value.as_object()?;
+    Some(Value::Object(
+        orders
+            .iter()
+            .filter(|(owner, value)| {
+                !owner.is_empty() && validate_choice(value, chapter_orders(key))
+            })
+            .map(|(owner, value)| (owner.clone(), value.clone()))
+            .collect(),
+    ))
+}
+
 pub fn valid(key: &str, value: &Value) -> bool {
     match key {
+        "comicChapterOrder" | "comicChapterReadingOrder" => {
+            normalized_chapter_orders(key, value).as_ref() == Some(value)
+        }
         "homeLayout" => normalized_home_layout(value).as_ref() == Some(value),
         "readerSpreadOverrides" => normalized_spread_overrides(value).as_ref() == Some(value),
         "searchSources" => value.is_null() || strings(value),
@@ -323,6 +352,7 @@ fn reader_key(key: &str) -> bool {
         key,
         "readerMode"
             | "readerTwoPageSpread"
+            | "hideDuplicateChapters"
             | "readerBackground"
             | "readerNightMode"
             | "readerNightModeIntensity"
@@ -377,6 +407,7 @@ fn normalize_override(value: &Value) -> Value {
 
 pub fn normalized_value(key: &str, value: &Value) -> Option<Value> {
     match key {
+        "comicChapterOrder" | "comicChapterReadingOrder" => normalized_chapter_orders(key, value),
         "homeLayout" => normalized_home_layout(value),
         "readerSpreadOverrides" => normalized_spread_overrides(value),
         "comicSpecificSettings" | "deviceSpecificSettings" if value.is_object() => {
@@ -486,6 +517,22 @@ fn apply_one(data: &mut Value, edit: Edit) -> Result<()> {
         Edit::Comic { owner, edit } => {
             ensure!(!owner.is_empty(), "Missing comic key");
             change_reader(&mut data["settings"]["comicSpecificSettings"], &owner, edit)?;
+        }
+        Edit::ChapterOrder {
+            owner,
+            reading,
+            order,
+        } => {
+            let key = if reading {
+                "comicChapterReadingOrder"
+            } else {
+                "comicChapterOrder"
+            };
+            ensure!(
+                !owner.is_empty() && chapter_orders(key).contains(&order.as_str()),
+                "Invalid chapter order"
+            );
+            data["settings"][key][owner] = order.into();
         }
         Edit::Spread {
             owner,

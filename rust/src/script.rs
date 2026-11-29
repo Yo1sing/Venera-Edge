@@ -943,12 +943,21 @@ async fn http(options: &Options, data: &Value) -> Result<Value> {
             progress.progress(bytes.len() as u64, total);
         }
     }
+    let chapter_links = if data["_chapterLinks"] == true && (200..300).contains(&status) {
+        crate::chapter_links::from_html(&response.url(), &String::from_utf8_lossy(&bytes))
+    } else {
+        None
+    };
     let body = if data["bytes"] == true {
         crate::script_crypto::binary(bytes)
     } else {
         String::from_utf8_lossy(&bytes).into_owned().into()
     };
-    Ok(json!({"status":status,"headers":headers,"body":body,"error":null}))
+    let mut result = json!({"status":status,"headers":headers,"body":body,"error":null});
+    if let Some(links) = chapter_links {
+        result["_chapterLinks"] = links;
+    }
+    Ok(result)
 }
 
 pub async fn compute(mut options: Options, source: String, args: Value) -> Result<Value> {
@@ -1056,6 +1065,56 @@ mod tests {
         assert!(engine.evaluate("1").is_err());
         Ok(())
     }
+    #[tokio::test]
+    async fn chapter_loader_reads_navigation_from_the_existing_source_request() -> Result<()> {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let origin = format!("http://{}", server.local_addr()?);
+        let worker = std::thread::spawn(move || -> std::io::Result<()> {
+            let (mut socket, _) = server.accept()?;
+            let mut request = [0; 4096];
+            let read = socket.read(&mut request)?;
+            assert!(request[..read].starts_with(b"GET /2 "));
+            let html = "<a href='/1'>上一话</a><a href='/3'>下一话</a>";
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                html.len()
+            )
+        });
+        let temp = tempfile::tempdir()?;
+        let engine = Engine::open(options(temp.path().to_str().unwrap()))?;
+        engine.evaluate(r#"ComicSource.sources.fixture = {comic: {
+            images: ['page.jpg'],
+            async loadEp(id, ep) {
+                if (ep.startsWith('http')) {
+                    const result = await Network.get(ep);
+                    if (!result.body.includes('上一话') || '_chapterLinks' in result) throw Error('Invalid source response');
+                }
+                return {images: this.images};
+            }
+        }}; undefined"#)?;
+        for (ep, navigation) in [
+            (
+                format!("{origin}/2"),
+                json!({"previous":format!("{origin}/1"),"next":format!("{origin}/3")}),
+            ),
+            ("opaque-episode-id".into(), Value::Null),
+        ] {
+            let promise: Value = serde_json::from_str(&engine.evaluate(&format!(
+                "__venera.loadChapter('fixture','book',{})",
+                json!(ep)
+            ))?)?;
+            let result = engine.promise(promise[1].as_u64().unwrap()).await?;
+            assert_eq!(
+                unpack(&serde_json::from_str(&result)?)?,
+                json!({"images":["page.jpg"], "navigation":navigation})
+            );
+        }
+        worker.join().unwrap()?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn runtime_promises_ui_events_and_compute() -> Result<()> {
         let temp = tempfile::tempdir()?;

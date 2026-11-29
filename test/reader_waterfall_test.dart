@@ -262,6 +262,34 @@ void main() {
     );
     list().itemScrollController!.jumpTo(index: 5);
     await pumpUntil(() => history.ep == 2 && history.page == 1);
+    // Changing directory order leaves the active chapter and its neighbours alone.
+    appdata.settings.setChapterOrder('waterfall', 'local', 'reverse');
+    expect(reader.adjacentChapter(2, forward: false), 1);
+    expect(reader.adjacentChapter(2, forward: true), isNull);
+    final ascendingController = list().itemScrollController;
+    appdata.settings.setChapterOrder(
+      'waterfall',
+      'local',
+      'reverse',
+      reading: true,
+    );
+    reader.chapterReadingOrderChanged();
+    await pumpUntil(
+      () =>
+          listFinder.evaluate().isNotEmpty &&
+          !identical(list().itemScrollController, ascendingController) &&
+          imagesDecoded(),
+    );
+    expect(history.ep, 2);
+    expect(history.page, 1);
+    expect(reader.adjacentChapter(2, forward: true), 1);
+    expect(reader.adjacentChapter(1, forward: true), isNull);
+    expect(reader.isFinalChapter(1), false);
+    list().itemScrollController!.jumpTo(index: 3);
+    await pumpUntil(() => list().itemCount == 8);
+    list().itemScrollController!.jumpTo(index: 5);
+    await pumpUntil(() => history.ep == 1 && history.page == 1);
+    expect(history.group, 1);
     appdata.settings.setReaderSetting(
       'waterfall',
       'local',
@@ -291,6 +319,42 @@ void main() {
     expect(reader.toPage(2), isTrue);
     await pumpUntil(() => !ReadLaterManager().containsComic(comic));
     expect(history.bookCompleted, isTrue);
+
+    // A partial offline directory keeps original source numbers and cannot
+    // complete the book just because its last downloaded chapter was reached.
+    final offlineHistory = History.fromModel(model: comic, ep: 3, page: 1);
+    const flat = ComicChapters({
+      'ep1': 'Finale',
+      'ep2': 'Middle',
+      'ep3': 'First',
+    });
+    await tester.pumpWidget(
+      host(
+        Reader(
+          key: const ValueKey('offline'),
+          type: ComicType.local,
+          cid: comic.id,
+          name: comic.title,
+          chapters: flat,
+          offlineChapters: const {2, 3},
+          initialChapter: 3,
+          history: offlineHistory,
+          author: '',
+          tags: const [],
+        ),
+      ),
+    );
+    await pumpUntil(() => listFinder.evaluate().isNotEmpty && imagesDecoded());
+    final dynamic offlineReader = tester.state(find.byType(Reader));
+    expect(offlineReader.adjacentChapter(3, forward: true), 2);
+    expect(offlineReader.adjacentChapter(2, forward: true), isNull);
+    expect(offlineReader.isFinalChapter(2), false);
+    expect(offlineReader.isFinalChapter(1), true);
+    expect(offlineReader.toNextChapter(), true);
+    await pumpUntil(() => offlineHistory.ep == 2 && imagesDecoded());
+    expect(offlineHistory.group, isNull);
+    expect(offlineHistory.bookCompleted, false);
+    expect(offlineHistory.readEpisode, containsAll(['2', '3']));
 
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpWidget(host(const SizedBox()));

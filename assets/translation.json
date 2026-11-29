@@ -1,5 +1,15 @@
 {
   "zh_CN": {
+    "Directory display order": "目录显示排序",
+    "Chapter reading order": "章节实际阅读顺序",
+    "Source order": "源默认顺序",
+    "Reversed source order": "源默认逆序",
+    "Chapter title ascending": "章节名称升序",
+    "Chapter title descending": "章节名称降序",
+    "Automatic (chapter links)": "自动（优先使用章节链接）",
+    "Source order (earliest first)": "源顺序（较早章节在前）",
+    "Source order (latest first)": "源顺序（较晚章节在前）",
+    "Hide Duplicate Chapters": "隐藏重复章节",
     "Reader screen orientation behavior": "阅读器屏幕方向行为",
     "Keep rotation after leaving reader": "退出阅读器后保持旋转状态",
     "Restore pre-rotation state after leaving reader": "退出阅读器后恢复旋转前状态",
@@ -597,6 +607,16 @@
     "Mouse scroll speed": "鼠标滚动速度"
   },
   "zh_TW": {
+    "Directory display order": "目錄顯示排序",
+    "Chapter reading order": "章節實際閱讀順序",
+    "Source order": "來源預設順序",
+    "Reversed source order": "來源預設逆序",
+    "Chapter title ascending": "章節名稱升序",
+    "Chapter title descending": "章節名稱降序",
+    "Automatic (chapter links)": "自動（優先使用章節連結）",
+    "Source order (earliest first)": "來源順序（較早章節在前）",
+    "Source order (latest first)": "來源順序（較晚章節在前）",
+    "Hide Duplicate Chapters": "隱藏重複章節",
     "Reader screen orientation behavior": "閱讀器螢幕方向行為",
     "Keep rotation after leaving reader": "離開閱讀器後保持旋轉狀態",
     "Restore pre-rotation state after leaving reader": "離開閱讀器後恢復旋轉前狀態",

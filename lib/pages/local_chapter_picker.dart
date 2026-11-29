@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:venera_edge/components/chapter_directory.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/foundation/local.dart';
@@ -38,62 +39,85 @@ Future<void> showLocalComicDetails(
 }
 
 Future<void> showLocalChapterPicker(BuildContext context, LocalComic comic) {
-  final chapters = comic.isMissing
-      ? const <LocalChapter>[]
-      : comic.availableChapters.toList();
+  final available = {
+    if (!comic.isMissing)
+      for (final chapter in comic.availableChapters) chapter.number: chapter,
+  };
   final canRead =
-      !comic.isMissing && (!comic.hasChapters || chapters.isNotEmpty);
+      !comic.isMissing && (!comic.hasChapters || available.isNotEmpty);
   final hasHistory = HistoryManager().find(comic.id, comic.comicType) != null;
   return showDialog<void>(
     context: context,
-    builder: (dialogContext) => SimpleDialog(
-      title: Text(comic.title),
-      children: [
-        SimpleDialogOption(
-          onPressed: canRead
-              ? () {
-                  Navigator.pop(dialogContext);
-                  comic.read();
-                }
-              : null,
-          child: Text(
-            comic.isMissing
-                ? 'Files missing'.tl
-                : canRead
-                ? (hasHistory ? 'Continue'.tl : 'Read'.tl)
-                : 'No downloaded chapters'.tl,
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (_, update) {
+        final groups = available.isEmpty
+            ? const <ChapterDirectoryGroup>[]
+            : chapterDirectoryGroups(
+                comic.chapters!,
+                comic.id,
+                comic.sourceKey,
+                allowed: available.keys.toSet(),
+              );
+        return SimpleDialog(
+          title: Row(
+            children: [
+              Expanded(child: Text(comic.title)),
+              if (available.isNotEmpty)
+                ChapterOrderControls(
+                  comicId: comic.id,
+                  sourceKey: comic.sourceKey,
+                  onChanged: () => update(() {}),
+                ),
+            ],
           ),
-        ),
-        SimpleDialogOption(
-          child: Text('View Detail'.tl),
-          onPressed: () {
-            Navigator.pop(dialogContext);
-            showLocalComicDetails(context, comic);
-          },
-        ),
-        if (chapters.isNotEmpty) const Divider(),
-        for (var i = 0; i < chapters.length; i++) ...[
-          if (chapters[i].groupName != null &&
-              (i == 0 || chapters[i].group != chapters[i - 1].group))
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
+          children: [
+            SimpleDialogOption(
+              onPressed: canRead
+                  ? () {
+                      Navigator.pop(dialogContext);
+                      comic.read();
+                    }
+                  : null,
               child: Text(
-                chapters[i].groupName!,
-                style: Theme.of(context).textTheme.titleSmall,
+                comic.isMissing
+                    ? 'Files missing'.tl
+                    : canRead
+                    ? (hasHistory ? 'Continue'.tl : 'Read'.tl)
+                    : 'No downloaded chapters'.tl,
               ),
             ),
-          SimpleDialogOption(
-            child: Text(chapters[i].title),
-            onPressed: () {
-              Navigator.pop(dialogContext);
-              comic.read(
-                chapterId: chapters[i].id,
-                groupName: chapters[i].groupName,
-              );
-            },
-          ),
-        ],
-      ],
+            SimpleDialogOption(
+              child: Text('View Detail'.tl),
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                showLocalComicDetails(context, comic);
+              },
+            ),
+            if (available.isNotEmpty) const Divider(),
+            for (final group in groups) ...[
+              if (group.name != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
+                  child: Text(
+                    group.name!,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+              for (final number in group.numbers)
+                SimpleDialogOption(
+                  child: Text(available[number]!.title),
+                  onPressed: () {
+                    Navigator.pop(dialogContext);
+                    comic.read(
+                      chapterId: available[number]!.id,
+                      groupName: group.name,
+                    );
+                  },
+                ),
+            ],
+          ],
+        );
+      },
     ),
   );
 }

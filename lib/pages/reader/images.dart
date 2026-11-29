@@ -3,22 +3,28 @@ part of 'reader.dart';
 Future<List<String>> _loadChapterImages(_ReaderState reader, int chapter) async {
   final chapters = reader.widget.chapters;
   final chapterId = chapters?.ids.elementAtOrNull(chapter - 1);
-  if (reader.offlineChapters != null) {
-    if (!reader._validateChapter(chapter)) {
-      throw StateError('No downloaded chapters'.tl);
-    }
-    return LocalManager().getImages(reader.cid, reader.type, chapterId ?? chapter);
+  if (reader.offlineChapters != null && !reader._validateChapter(chapter)) {
+    throw StateError('No downloaded chapters'.tl);
   }
-  if (reader.type == ComicType.local ||
+  if (reader.offlineChapters != null ||
+      reader.type == ComicType.local ||
       LocalManager().isDownloaded(reader.cid, reader.type, chapter, chapters)) {
-    return LocalManager().getImages(reader.cid, reader.type, chapter);
+    return LocalManager().getImages(
+      reader.cid, reader.type, chapterId ?? chapter,
+    );
   }
 
+  final session = reader._chapterSession;
   final result = await reader.type.comicSource!.loadComicPages!(
     reader.cid,
     chapterId,
   );
   if (result.error) throw StateError(result.errorMessage ?? 'Error'.tl);
+  if (reader.mounted &&
+      reader._chapterSession == session &&
+      result.data.isNotEmpty) {
+    reader._recordChapterLinks(chapter, result.subData);
+  }
   return result.data;
 }
 
@@ -33,6 +39,7 @@ class _ReaderImagesState extends State<_ReaderImages> {
   String? error;
 
   bool inProgress = false;
+  bool _alignEndOnOpen = false;
 
   late _ReaderState reader;
 
@@ -62,6 +69,8 @@ class _ReaderImagesState extends State<_ReaderImages> {
         reader._loadedChapterSession = session;
         reader.isLoading = false;
         inProgress = false;
+        _alignEndOnOpen =
+            reader._jumpToLastPageOnLoad && reader.mode.isContinuous;
         reader.prepareSpreadLayout();
         reader.updateHistory();
       });
@@ -128,8 +137,15 @@ class _ReaderImagesState extends State<_ReaderImages> {
         ),
       );
     }
-    if (reader.waterfallEnabled) return const _WaterfallMode();
-    return _ContinuousMode(key: Key(reader.mode.key));
+    final alignEnd = _alignEndOnOpen;
+    _alignEndOnOpen = false;
+    if (reader.waterfallEnabled) {
+      return _WaterfallMode(
+        key: ValueKey(reader.chapterReadingOrder),
+        alignEnd: alignEnd,
+      );
+    }
+    return _ContinuousMode(key: Key(reader.mode.key), alignEnd: alignEnd);
   }
 }
 
@@ -821,7 +837,9 @@ const Set<PointerDeviceKind> _kTouchLikeDeviceTypes = <PointerDeviceKind>{
 const double _kChangeChapterOffset = 160;
 
 class _ContinuousMode extends StatefulWidget {
-  const _ContinuousMode({super.key});
+  const _ContinuousMode({super.key, required this.alignEnd});
+
+  final bool alignEnd;
 
   @override
   State<_ContinuousMode> createState() => _ContinuousModeState();
@@ -830,6 +848,7 @@ class _ContinuousMode extends StatefulWidget {
 class _ContinuousModeState extends State<_ContinuousMode>
     implements _ImageViewController {
   late _ReaderState reader;
+  late final bool _alignEndOnOpen;
 
   var itemScrollController = ItemScrollController();
   var itemPositionsListener = ItemPositionsListener.create();
@@ -852,6 +871,56 @@ class _ContinuousModeState extends State<_ContinuousMode>
 
   bool get swipeToChangeChapter => true;
 
+  bool get _canTurn =>
+      _resizeAnchor == null &&
+      _scrollController?.hasClients == true &&
+      scrollController.position.hasContentDimensions;
+
+  bool get _imagesReady =>
+      imageStates.isNotEmpty &&
+      imageStates.every(
+        (state) =>
+            state is _ComicImageState &&
+            (state._imageInfo != null || state._lastException != null),
+      );
+
+  bool get isAtStart =>
+      _canTurn && scrollController.position.extentBefore <= .5 && _imagesReady;
+  bool get isAtEnd =>
+      _canTurn && scrollController.position.extentAfter <= .5 && _imagesReady;
+
+  bool scrollByViewport({required bool forward}) {
+    if (!_canTurn) return false;
+    final position = scrollController.position;
+    if ((forward ? position.extentAfter : position.extentBefore) <= .5) {
+      return false;
+    }
+    final zoom = photoViewController.scale ?? 1.0;
+    final step = position.viewportDimension * .9 / zoom;
+    final target = (position.pixels + (forward ? step : -step)).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    _futurePosition = null;
+    if (reader.enablePageAnimation(reader.cid, reader.type)) {
+      position.animateTo(
+        target,
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.ease,
+      );
+    } else {
+      position.jumpTo(target);
+    }
+    return true;
+  }
+
+  bool _wasAtEnd = false;
+  void _recordEndIfReached() {
+    final atEnd = isAtEnd;
+    if (atEnd && !_wasAtEnd) reader.updateHistory();
+    _wasAtEnd = atEnd;
+  }
+
   var isCTRLPressed = false;
   static var _isMouseScrolling = false;
   var fingers = 0;
@@ -866,7 +935,7 @@ class _ContinuousModeState extends State<_ContinuousMode>
   /// To handle the tap event, we need to know if the user was scrolling before the delay.
   bool delayedIsScrolling = false;
 
-  var imageStates = <State<ComicImage>>{};
+  final imageStates = <State<ComicImage>>{};
 
   void delayedSetIsScrolling(bool value) {
     Future.delayed(
@@ -886,6 +955,7 @@ class _ContinuousModeState extends State<_ContinuousMode>
   @override
   void initState() {
     reader = context.reader;
+    _alignEndOnOpen = widget.alignEnd;
     reader._imageViewController = this;
     itemPositionsListener.itemPositions.addListener(onPositionChanged);
     cached = List.filled(reader.maxPage + 2, false);
@@ -916,7 +986,7 @@ class _ContinuousModeState extends State<_ContinuousMode>
     final positions = itemPositionsListener.itemPositions.value;
     var page = positions.first.index;
     // A short final image may fit beneath the previous page at the scroll limit.
-    if (reader.chapter == reader.maxChapter &&
+    if (reader.isFinalChapter(reader.chapter) &&
         _scrollController?.hasClients == true &&
         scrollController.position.extentAfter <= 0.5 &&
         positions.any((item) => item.index == reader.maxPage &&
@@ -929,6 +999,7 @@ class _ContinuousModeState extends State<_ContinuousMode>
       context.readerScaffold.update();
     }
     cacheImages(page);
+    _recordEndIfReached();
   }
 
   double? _futurePosition;
@@ -1092,7 +1163,10 @@ class _ContinuousModeState extends State<_ContinuousMode>
         : (vertical ? viewport.width : viewport.height) * (1 - 2 * (margin ?? 0));
     _preserveReadingPosition(viewport, crossExtent);
     Widget widget = ScrollablePositionedList.builder(
-      initialScrollIndex: listIndex(reader.page),
+      // Anchoring the row after the image keeps the image's trailing edge in
+      // place even when decoding changes its size after the first layout.
+      initialScrollIndex: listIndex(reader.page) + (_alignEndOnOpen ? 1 : 0),
+      initialAlignment: _alignEndOnOpen ? 1.0 : 0.0,
       itemScrollController: itemScrollController,
       itemPositionsListener: itemPositionsListener,
       scrollControllerCallback: (scrollController) {
@@ -1175,10 +1249,10 @@ class _ContinuousModeState extends State<_ContinuousMode>
           });
         }
         if (fingers == 0) {
-          if (jumpToPrevChapter) {
+          if (jumpToPrevChapter && isAtStart) {
             context.readerScaffold.setFloatingButton(0);
             reader.toPrevChapter(toLastPage: true);
-          } else if (jumpToNextChapter) {
+          } else if (jumpToNextChapter && isAtEnd) {
             context.readerScaffold.setFloatingButton(0);
             reader.toNextChapter();
           }
@@ -1415,24 +1489,14 @@ class _ContinuousModeState extends State<_ContinuousMode>
         event.logicalKey == LogicalKeyboardKey.arrowRight) {
       forward = false;
     }
-    if (forward == true) {
-      scrollController.animateTo(
-        scrollController.offset + context.height * 0.25,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.ease,
-      );
-    } else if (forward == false) {
-      scrollController.animateTo(
-        scrollController.offset - context.height * 0.25,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.ease,
-      );
+    if (forward != null) {
+      reader.turnPage(forward: forward);
     }
   }
 
   @override
   bool handleOnTap(Offset location) {
-    if (delayedIsScrolling) {
+    if (delayedIsScrolling && !isAtStart && !isAtEnd) {
       return true;
     }
     return false;

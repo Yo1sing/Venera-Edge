@@ -33,6 +33,24 @@ void main() {
   late Directory directory;
   late LocalComic comic;
 
+  Future<void> chooseOrder(
+    WidgetTester tester,
+    String menu,
+    String label,
+  ) async {
+    await tester.tap(find.byKey(Key(menu)));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.ancestor(
+        of: find.text(label),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is CheckedPopupMenuItem,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
   setUpAll(() async {
     await RustLib.init(externalLibrary: ExternalLibrary.open(library));
     directory = await Directory.systemTemp.createTemp(
@@ -86,6 +104,7 @@ void main() {
   });
 
   tearDownAll(() async {
+    await appdata.flushSaves();
     history.close();
     LocalFavoritesManager().close();
     local.dispose();
@@ -93,6 +112,77 @@ void main() {
     RustLib.dispose();
     await directory.delete(recursive: true);
   });
+
+  testWidgets(
+    'offline directory sorts titles and hides exact duplicates per book',
+    (tester) async {
+      final book = LocalComic(
+        id: 'directory',
+        title: 'Grouped directory',
+        subtitle: '',
+        tags: [],
+        directory: comic.directory,
+        cover: comic.cover,
+        comicType: comic.comicType,
+        chapters: const ComicChapters.grouped({
+          'Story': {'ten': '第十话', 'two': '第２话', 'one': '第1话'},
+          'Mirror': {'ten': '第十话'},
+          'Extras': {'other': '第十话'},
+        }),
+        downloadedChapters: ['ten', 'two', 'other'],
+        createdAt: comic.createdAt,
+      );
+      appdata.settings.setEnabledComicSpecificSettings(
+        book.id,
+        book.sourceKey,
+        true,
+      );
+      appdata.settings.setReaderSetting(
+        book.id,
+        book.sourceKey,
+        'hideDuplicateChapters',
+        true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showLocalChapterPicker(context, book),
+                child: const Text('Open book'),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> open() async {
+        await tester.tap(find.text('Open book'));
+        await tester.pumpAndSettle();
+      }
+
+      await open();
+      expect(find.text('Mirror'), findsNothing);
+      expect(find.text('第1话'), findsNothing);
+      expect(find.text('第十话'), findsNWidgets(2));
+      await chooseOrder(tester, 'chapter-order', 'Chapter title ascending');
+      expect(
+        tester.getTopLeft(find.text('第２话')).dy,
+        lessThan(tester.getTopLeft(find.text('第十话').first).dy),
+      );
+      Navigator.of(tester.element(find.byType(SimpleDialog))).pop();
+      await tester.pumpAndSettle();
+      appdata.settings.setReaderSetting(
+        book.id,
+        book.sourceKey,
+        'hideDuplicateChapters',
+        false,
+      );
+      await open();
+      expect(find.text('Mirror'), findsOneWidget);
+      expect(find.text('第十话'), findsNWidgets(3));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('a missing book still has readable cached details', (
     tester,
@@ -229,6 +319,48 @@ void main() {
       expect(reader().initialChapter, 4);
       expect(reader().initialPage, 1);
       expect(reader().history.readEpisode, containsAll(['2-1', '2-2', '2-3']));
+      tester
+          .widget<IconButton>(
+            find.widgetWithIcon(IconButton, Icons.library_books),
+          )
+          .onPressed!();
+      await tester.pumpAndSettle();
+      expect(find.text('Preview'), findsNothing);
+      expect(find.text('Second'), findsNothing);
+      await chooseOrder(tester, 'chapter-order', 'Reversed source order');
+      Finder drawerChapter(String title) => find.descendant(
+        of: find.byType(SliverList),
+        matching: find.text(title),
+      );
+      expect(
+        tester.getTopLeft(drawerChapter('Third')).dy,
+        lessThan(tester.getTopLeft(drawerChapter('First')).dy),
+      );
+      await chooseOrder(
+        tester,
+        'chapter-reading-order',
+        'Source order (latest first)',
+      );
+      expect(reader().history.ep, 3);
+      await tester.tap(drawerChapter('First'));
+      await tester.pumpAndSettle();
+      expect(reader().history.group, 2);
+      expect(reader().history.ep, 1);
+      await leave();
+      await tester.tap(find.text('Open library book'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.text('Third')).dy,
+        lessThan(tester.getTopLeft(find.text('First')).dy),
+      );
+      await tester.tap(find.text('Third'));
+      await tester.pumpAndSettle();
+      tester
+          .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.last_page))
+          .onPressed!();
+      await tester.pumpAndSettle();
+      expect(reader().history.group, 2);
+      expect(reader().history.ep, 1);
       await leave();
       await tester.pumpWidget(const SizedBox());
     },

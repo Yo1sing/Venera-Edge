@@ -537,6 +537,14 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           useDeviceSettings: useDeviceSpecificSettings,
         ).toSliver(),
         _SwitchSetting(
+          title: 'Hide Duplicate Chapters'.tl,
+          settingKey: 'hideDuplicateChapters',
+          comicId: scopedComic,
+          comicSource: scopedSource,
+          useDeviceSettings: useDeviceSpecificSettings,
+          onChanged: () => widget.onChanged?.call('hideDuplicateChapters'),
+        ).toSliver(),
+        _SwitchSetting(
           title: "Show Chapter Comments".tl,
           settingKey: "showChapterComments",
           onChanged: _onShowChapterCommentsChanged,

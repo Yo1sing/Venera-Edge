@@ -15,6 +15,7 @@ import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import 'package:venera_edge/components/components.dart';
+import 'package:venera_edge/components/chapter_directory.dart';
 import 'package:venera_edge/components/custom_slider.dart';
 import 'package:venera_edge/components/rich_comment_content.dart';
 import 'package:venera_edge/components/window_frame.dart';
@@ -36,6 +37,7 @@ import 'package:venera_edge/foundation/reader_orientation.dart';
 import 'package:venera_edge/network/images.dart';
 import 'package:venera_edge/pages/reader/reading_time_tracker.dart';
 import 'package:venera_edge/pages/settings/settings_page.dart';
+import 'package:venera_edge/utils/chapter_navigation.dart';
 import 'package:venera_edge/utils/clipboard_image.dart';
 import 'package:venera_edge/utils/data_sync.dart';
 import 'package:venera_edge/utils/ext.dart';
@@ -127,7 +129,6 @@ class _ReaderState extends State<Reader>
     if (mounted) setState(() {});
   }
 
-  @override
   bool get waterfallEnabled =>
       mode == ReaderMode.continuousTopToBottom &&
       maxChapter > 1 &&
@@ -141,7 +142,7 @@ class _ReaderState extends State<Reader>
   @override
   bool toNextPage() {
     final controller = _imageViewController;
-    return controller is _WaterfallModeState
+    return controller is _ContinuousModeState
         ? controller.scrollByViewport(forward: true)
         : super.toNextPage();
   }
@@ -149,9 +150,26 @@ class _ReaderState extends State<Reader>
   @override
   bool toPrevPage() {
     final controller = _imageViewController;
-    return controller is _WaterfallModeState
+    return controller is _ContinuousModeState
         ? controller.scrollByViewport(forward: false)
         : super.toPrevPage();
+  }
+
+  @override
+  bool turnPage({required bool forward}) {
+    final controller = _imageViewController;
+    if (!_hasLoadedChapter || controller == null || isPageAnimating) {
+      return false;
+    }
+    if (forward ? toNextPage() : toPrevPage()) return true;
+    // The waterfall loads the next chapter into the same list. A temporary
+    // scroll limit, for example during decoding, is not a chapter boundary.
+    if (controller is _WaterfallModeState) return false;
+    if (controller is _ContinuousModeState &&
+        !(forward ? controller.isAtEnd : controller.isAtStart)) {
+      return false;
+    }
+    return forward ? toNextChapter() : toPrevChapter(toLastPage: true);
   }
 
   @override
@@ -631,8 +649,12 @@ class _ReaderState extends State<Reader>
   bool get _hasLoadedChapter =>
       _loadedChapterSession == _chapterSession && images?.isNotEmpty == true;
   bool get _atBookEnd {
-    if (!_hasLoadedChapter || chapter != maxChapter || page != maxPage) {
+    if (!_hasLoadedChapter || page != maxPage || !isFinalChapter(chapter)) {
       return false;
+    }
+    if (mode.isContinuous) {
+      final controller = _imageViewController;
+      return controller is _ContinuousModeState && controller.isAtEnd;
     }
     if (!twoPageSpread || currentSourcePage == images!.length) return true;
     // A provisional last pair can split into two screens when its images decode.
@@ -692,27 +714,83 @@ class _ReaderState extends State<Reader>
     _requestedSourcePage = resume ? null : 1;
   }
 
+  ChapterReadingOrder get chapterReadingOrder =>
+      ChapterReadingOrder.forComic(cid, type.sourceKey);
+
+  final _chapterLinks = <int, ChapterNavigation>{};
+
+  String _directionKey(String? group) =>
+      'chapterReadingDirection:${jsonEncode([type.sourceKey, cid, group])}';
+
+  void _recordChapterLinks(int number, Object? links) {
+    final chapters = widget.chapters;
+    if (chapters == null) return;
+    final navigation = ChapterNavigation.fromLinks(chapters, number, links);
+    if (navigation == null) {
+      _chapterLinks.remove(number);
+      return;
+    }
+    _chapterLinks[number] = navigation;
+    final descending = navigation.descendingFrom(number);
+    if (descending == null) return;
+    final group = ChapterNavigation.groupRange(chapters, number);
+    final key = _directionKey(group.name);
+    if (appdata.implicitData[key] != descending) {
+      appdata.setImplicitData(key, descending);
+      appdata.writeImplicitData();
+    }
+  }
+
+  void chapterReadingOrderChanged() {
+    _cancelPageAnimation();
+    update();
+  }
+
   bool get isFirstChapterOfGroup =>
-      adjacentChapterInGroup(chapter, forward: false) == null;
+      adjacentChapter(chapter, forward: false) == null;
 
   bool get isLastChapterOfGroup =>
-      adjacentChapterInGroup(chapter, forward: true) == null;
+      adjacentChapter(chapter, forward: true) == null;
 
-  int? adjacentChapterInGroup(int from, {required bool forward}) {
-    final target = adjacentChapter(from, forward: forward);
+  @override
+  int? adjacentChapter(int from, {required bool forward}) =>
+      _neighbour(from, forward: forward, available: offlineChapters);
+
+  int? _neighbour(int from, {required bool forward, Set<int>? available}) {
     final chapters = widget.chapters;
-    if (chapters == null || target == null) return null;
-    if (!chapters.isGrouped) return target;
-
-    var start = 1;
-    for (final group in chapters.groups) {
-      final end = start + chapters.getGroup(group).length;
-      if (from >= start && from < end) {
-        return target >= start && target < end ? target : null;
+    if (chapters == null) return null;
+    final order = chapterReadingOrder;
+    final links = order == ChapterReadingOrder.automatic
+        ? _chapterLinks[from]
+        : null;
+    final range = ChapterNavigation.groupRange(chapters, from);
+    if (links != null) {
+      final target = forward ? links.next : links.previous;
+      if (target == null || available == null || available.contains(target)) {
+        return target;
       }
-      start = end;
     }
-    return null;
+    final descending =
+        order == ChapterReadingOrder.reverse ||
+        order == ChapterReadingOrder.automatic &&
+            appdata.implicitData[_directionKey(range.name)] == true;
+    return ChapterNavigation.adjacent(
+      range,
+      from,
+      forward: forward,
+      descending: descending,
+      available: available,
+    );
+  }
+
+  bool isFinalChapter(int number) {
+    final chapters = widget.chapters;
+    if (chapters == null) return number == 1;
+    final range = ChapterNavigation.groupRange(chapters, number);
+    return number >= range.first &&
+        number <= range.last &&
+        range.last == maxChapter &&
+        _neighbour(number, forward: true) == null;
   }
 
   /// Get the size of the reader.
@@ -724,28 +802,16 @@ class _ReaderState extends State<Reader>
 }
 
 abstract mixin class _VolumeListener {
-  bool get waterfallEnabled;
-
-  bool toNextPage();
-
-  bool toPrevPage();
-
-  bool toNextChapter();
-
-  bool toPrevChapter({bool toLastPage = false});
+  bool turnPage({required bool forward});
 
   VolumeListener? volumeListener;
 
   void onDown() {
-    if (!toNextPage() && !waterfallEnabled) {
-      toNextChapter();
-    }
+    turnPage(forward: true);
   }
 
   void onUp() {
-    if (!toPrevPage() && !waterfallEnabled) {
-      toPrevChapter(toLastPage: true);
-    }
+    turnPage(forward: false);
   }
 
   void handleVolumeEvent() {
@@ -882,14 +948,7 @@ abstract mixin class _ReaderLocation {
         (offlineChapters?.contains(chapter) ?? true);
   }
 
-  int? adjacentChapter(int from, {required bool forward}) {
-    final step = forward ? 1 : -1;
-    final last = maxChapter;
-    for (var next = from + step; next >= 1 && next <= last; next += step) {
-      if (offlineChapters?.contains(next) ?? true) return next;
-    }
-    return null;
-  }
+  int? adjacentChapter(int from, {required bool forward});
 
   /// Returns true if the chapter is changed
   bool toNextChapter() {
@@ -937,7 +996,7 @@ abstract mixin class _ReaderLocation {
         timer,
       ) {
         final controller = _imageViewController;
-        if (controller is _WaterfallModeState) {
+        if (controller is _ContinuousModeState) {
           if (!toNextPage() && controller.isAtEnd) timer.cancel();
         } else {
           if (page == maxPage) timer.cancel();

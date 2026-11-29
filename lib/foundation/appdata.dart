@@ -292,6 +292,20 @@ class Settings with ChangeNotifier {
   dynamic getReaderSetting(String comicId, String sourceKey, String key) =>
       _resolveReaderSetting(key, comicKey: '$comicId@$sourceKey');
 
+  void setChapterOrder(
+    String comicId,
+    String sourceKey,
+    String order, {
+    bool reading = false,
+  }) => _app._edit([
+    {
+      'scope': 'chapterOrder',
+      'owner': '$comicId@$sourceKey',
+      'reading': reading,
+      'order': order,
+    },
+  ]);
+
   Map<int, String> getSpreadOverrides(
     String sourceKey,
     String comicId,

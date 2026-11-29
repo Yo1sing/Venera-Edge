@@ -797,9 +797,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
 
   void openChapterDrawer() {
     _openSideBar(
-      context.reader.widget.chapters!.isGrouped
-          ? _GroupedChaptersView(context.reader)
-          : _ChaptersView(context.reader),
+      _ChaptersView(context.reader),
       width: 400,
     );
   }

@@ -1,5 +1,6 @@
 pub mod api;
 mod cache;
+mod chapter_links;
 mod cookies;
 mod favorite_images;
 mod favorite_import;

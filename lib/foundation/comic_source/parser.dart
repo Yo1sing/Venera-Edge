@@ -600,9 +600,9 @@ class ComicSourceParser {
     return (id, ep) async {
       try {
         var res = await JsEngine().runCode("""
-          ComicSource.sources[${jsonEncode(_key)}].comic.loadEp(${jsonEncode(id)}, ${jsonEncode(ep)})
+          __venera.loadChapter(${jsonEncode(_key)}, ${jsonEncode(id)}, ${jsonEncode(ep)})
         """);
-        return Res(List.from(res["images"]));
+        return Res(List<String>.from(res["images"]), subData: res["navigation"]);
       } catch (e, s) {
         Log.error("Network", "$e\n$s");
         return Res.error(e.toString());
