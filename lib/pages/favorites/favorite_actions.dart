@@ -1,5 +1,45 @@
 part of 'favorites_page.dart';
 
+Future<bool> importFavoriteFolder() async {
+  try {
+    final file = await selectFile(ext: ['json']);
+    if (file == null) return false;
+    LocalFavoritesManager().fromJson(utf8.decode(await file.readAsBytes()));
+    return true;
+  } catch (error, stack) {
+    Log.error('Import favorite folder', error, stack);
+    App.rootContext.showMessage(message: 'Failed to import'.tl);
+    return false;
+  }
+}
+
+Future<void> exportFavoriteFolder([String? folder]) async {
+  final manager = LocalFavoritesManager();
+  folder ??= await showDialog<String>(
+    context: App.rootContext,
+    builder: (context) => SimpleDialog(
+      title: Text('Select a folder'.tl),
+      children: [
+        for (final name in manager.folderNames)
+          SimpleDialogOption(
+            onPressed: () => Navigator.of(context).pop(name),
+            child: Text(name),
+          ),
+      ],
+    ),
+  );
+  if (folder == null) return;
+  try {
+    await saveFile(
+      data: utf8.encode(manager.folderToJson(folder)),
+      filename: sanitizeFileName('$folder.json'),
+    );
+  } catch (error, stack) {
+    Log.error('Export favorite folder', error, stack);
+    App.rootContext.showMessage(message: 'Failed to export'.tl);
+  }
+}
+
 /// Open a dialog to create a new favorite folder.
 Future<void> newFolder() async {
   return showDialog(
@@ -34,16 +74,9 @@ Future<void> newFolder() async {
               TextButton(
                 child: Text("Import from file".tl),
                 onPressed: () async {
-                  var file = await selectFile(ext: ['json']);
-                  if (file == null) return;
-                  var data = await file.readAsBytes();
-                  try {
-                    LocalFavoritesManager().fromJson(utf8.decode(data));
-                  } catch (e) {
-                    context.showMessage(message: "Failed to import".tl);
-                    return;
+                  if (await importFavoriteFolder() && context.mounted) {
+                    context.pop();
                   }
-                  context.pop();
                 },
               ).paddingRight(4),
               FilledButton(
@@ -93,7 +126,9 @@ Future<void> addFavorite(List<Comic> comics) async {
     context: App.rootContext,
     builder: (context) {
       final quick = appdata.settings['quickFavorite'];
-      String? selectedFolder = folders.contains(quick) ? quick : folders.singleOrNull;
+      String? selectedFolder = folders.contains(quick)
+          ? quick
+          : folders.singleOrNull;
 
       return StatefulBuilder(
         builder: (context, setState) {
@@ -138,29 +173,70 @@ Future<void> addFavorite(List<Comic> comics) async {
   );
 }
 
-Future<void> updateComicsInfo(String folder) async {
-  final task = UpdateSession(folder, true, metadataOnly: true);
+Future<void> updateComicsInfo(String folder) =>
+    _refreshFavoriteFolders([folder]);
+
+Future<void> updateAllComicsInfo() =>
+    _refreshFavoriteFolders(LocalFavoritesManager().folderNames);
+
+Future<void> _refreshFavoriteFolders(List<String> folders) async {
+  if (folders.isEmpty) return;
+  UpdateSession? active;
+  var cancelled = false;
   final dialog = showLoadingDialog(
     App.rootContext,
     barrierDismissible: false,
     withProgress: true,
-    onCancel: task.cancel,
-    message: "Updating".tl,
+    onCancel: () {
+      cancelled = true;
+      active?.cancel();
+    },
+    message: folders.first,
   );
+  var updated = 0;
+  var skipped = 0;
+  var errors = 0;
+  final failures = <String>[];
   try {
-    await for (final progress in task.progress) {
-      dialog.setProgress(progress.fraction);
-      if (progress.isDone && progress.errors > 0 && !dialog.closed) {
-        App.rootContext.showMessage(
-          message: progress.errorMessage ?? "Errors: ${progress.errors}",
-        );
+    for (var i = 0; i < folders.length; i++) {
+      if (cancelled || FollowUpdatesBackend.restoring) return;
+      final folder = folders[i];
+      dialog.setMessage(folder);
+      active = UpdateSession(folder, true, metadataOnly: true);
+      try {
+        await for (final progress in active.progress) {
+          if (cancelled || progress.status == 'cancelled') return;
+          dialog.setProgress((i + progress.fraction) / folders.length);
+          if (progress.isDone) {
+            updated += progress.updated;
+            skipped += progress.skipped;
+            errors += progress.errors;
+            if (progress.failedTitles.isNotEmpty) {
+              failures.add('$folder\n${progress.failedTitles.join('\n')}');
+            }
+          }
+        }
+      } catch (error, stack) {
+        Log.error('Favorite metadata', error, stack);
+        errors++;
+        failures.add('$folder\n$error');
       }
     }
-  } catch (error, stack) {
-    Log.error('Favorite metadata', error, stack);
-    App.rootContext.showMessage(message: error.toString());
   } finally {
     dialog.close();
+  }
+  if (cancelled || FollowUpdatesBackend.restoring) return;
+  final summary =
+      'Refresh Completed: Success @success, Failed @failed, Skipped @skipped'
+          .tlParams({'success': updated, 'failed': errors, 'skipped': skipped});
+  if (failures.isEmpty) {
+    App.rootContext.showMessage(message: summary);
+  } else {
+    showInfoDialog(
+      context: App.rootContext,
+      title: 'Update Comics Info'.tl,
+      content: [summary, ...failures].join('\n\n'),
+    );
   }
 }
 

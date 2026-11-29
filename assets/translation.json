@@ -1,5 +1,14 @@
 {
   "zh_CN": {
+    "Failed to export": "导出失败",
+    "Refresh all favorites": "刷新全部收藏",
+    "Overview": "总览",
+    "Layout": "布局",
+    "1 column": "1 栏",
+    "@c columns": "@c 栏",
+    "Tap favorite folder name": "点击收藏夹名称时",
+    "Open folder sidebar": "打开收藏夹侧栏",
+    "Return to favorites overview": "返回收藏夹总览",
     "Custom order": "手动排序",
     "New category": "新建分类",
     "Rename category": "重命名分类",
@@ -547,6 +556,15 @@
     "Mouse scroll speed": "鼠标滚动速度"
   },
   "zh_TW": {
+    "Failed to export": "匯出失敗",
+    "Refresh all favorites": "重新整理全部收藏",
+    "Overview": "總覽",
+    "Layout": "版面配置",
+    "1 column": "1 欄",
+    "@c columns": "@c 欄",
+    "Tap favorite folder name": "點擊收藏夾名稱時",
+    "Open folder sidebar": "開啟收藏夾側欄",
+    "Return to favorites overview": "返回收藏夾總覽",
     "Custom order": "手動排序",
     "New category": "新增分類",
     "Rename category": "重新命名分類",

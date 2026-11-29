@@ -33,6 +33,8 @@ pub struct Progress {
     pub status: String,
     pub comic: Option<Favorite>,
     pub error_message: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub failed_titles: Vec<String>,
 }
 impl Progress {
     fn new() -> Self {
@@ -45,6 +47,7 @@ impl Progress {
             status: "running".into(),
             comic: None,
             error_message: None,
+            failed_titles: Vec::new(),
         }
     }
     pub fn terminal(&self) -> bool {
@@ -355,7 +358,7 @@ impl Service {
             .into_iter()
             .filter(|c| {
                 if metadata_only {
-                    config.sources.contains_key(&c.comic_type) && c.comic_type != 0
+                    c.comic_type != 0
                 } else {
                     needs_check(c.last_check_time, force, now)
                 }
@@ -397,6 +400,9 @@ impl Service {
             progress.status = "completed".into();
             return Ok(());
         }
+        // Watch receivers can skip intermediate snapshots. Return every failed title
+        // in the terminal metadata snapshot, without copying the list on each tick.
+        let mut failed_titles = Vec::new();
         let work = async {
             let limiter = tokio::sync::Mutex::new(tokio::time::Instant::now());
             let mut results = stream::iter(pending)
@@ -427,6 +433,9 @@ impl Service {
                     Ok(updated) => progress.updated += usize::from(updated),
                     Err(error) => {
                         progress.errors += 1;
+                        if job.metadata_only {
+                            failed_titles.push(comic.name.clone());
+                        }
                         progress.error_message = Some(format!("{error:#}"));
                     }
                 }
@@ -448,6 +457,7 @@ impl Service {
         for engine in remaining {
             engine.shutdown().await;
         }
+        progress.failed_titles = failed_titles;
         result
     }
     async fn check(
@@ -698,6 +708,27 @@ class UpdateTest extends ComicSource {
             Some("2026-1-2".into())
         );
     }
+    #[tokio::test]
+    async fn metadata_refresh_keeps_failed_titles_in_its_terminal_snapshot() -> Result<()> {
+        let f = Fixture::open(&["ok", "bad"]).await?;
+        f.service.with_store(|db| {
+            for (id, kind) in [("Offline title", 0), ("Unavailable source", 99)] {
+                let comic = serde_json::from_value(json!({
+                    "id":id, "name":id, "author":"", "type":kind, "coverPath":"cover", "tags":[]
+                }))?;
+                db.add("Follow", &comic, None, true, false)?;
+            }
+            Ok(())
+        })?;
+        let job = f.service.refresh_metadata("Follow".into()).await?;
+        let mut result = finished(&job).await;
+        assert_eq!((result.updated, result.errors, result.skipped), (1, 2, 1));
+        result.failed_titles.sort();
+        assert_eq!(result.failed_titles, ["Old", "Unavailable source"]);
+        f.service.close().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn folder_check_retries_partial_failures_and_skips_recent_successes() -> Result<()> {
         let f = Fixture::open(&["ok", "retry", "bad"]).await?;

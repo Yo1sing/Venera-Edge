@@ -805,26 +805,22 @@ class _SliverGridComicsState extends State<SliverGridComics> {
 
   @override
   void didUpdateWidget(covariant SliverGridComics oldWidget) {
-    if (!comics.isEqualTo(widget.comics)) {
-      comics.clear();
-      for (var comic in widget.comics) {
-        if (isBlocked(comic) == null) {
-          comics.add(comic);
-        }
-      }
-      generateHeroID();
+    if (!identical(oldWidget.comics, widget.comics) || !comics.isEqualTo(widget.comics)) {
+      _updateComics();
     }
     super.didUpdateWidget(oldWidget);
   }
 
+  void _updateComics() {
+    final visible = widget.comics.where((comic) => isBlocked(comic) == null).toList();
+    final orderChanged = !comics.isEqualTo(visible);
+    comics = visible;
+    if (orderChanged) generateHeroID();
+  }
+
   @override
   void initState() {
-    for (var comic in widget.comics) {
-      if (isBlocked(comic) == null) {
-        comics.add(comic);
-      }
-    }
-    generateHeroID();
+    _updateComics();
     HistoryManager().addListener(update);
     super.initState();
   }
@@ -836,14 +832,7 @@ class _SliverGridComicsState extends State<SliverGridComics> {
   }
 
   void update() {
-    setState(() {
-      comics.clear();
-      for (var comic in widget.comics) {
-        if (isBlocked(comic) == null) {
-          comics.add(comic);
-        }
-      }
-    });
+    setState(_updateComics);
   }
 
   @override

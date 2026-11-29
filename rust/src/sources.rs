@@ -711,7 +711,7 @@ impl Manager {
                         .unwrap_or_default(),
                     "favorites" => source.metadata["favorites_title"]
                         .as_str()
-                        .map(|s| vec![json!(s)])
+                        .map(|_| vec![json!(source.key())])
                         .unwrap_or_default(),
                     _ => {
                         if source.metadata["search_enabled"] == true {
@@ -731,7 +731,26 @@ impl Manager {
             } else {
                 settings[field].as_array().cloned().unwrap_or_default()
             };
-            selected.retain(|value| available.contains(value));
+            if field == "favorites" {
+                // Earlier Edge versions stored display names. Folder navigation uses source keys.
+                let mut keys = Vec::new();
+                for entry in selected {
+                    if available.contains(&entry) {
+                        keys.push(entry);
+                    } else if entry.is_string() {
+                        keys.extend(
+                            state
+                                .sources
+                                .iter()
+                                .filter(|source| source.metadata["favorites_title"] == entry)
+                                .map(|source| json!(source.key())),
+                        );
+                    }
+                }
+                selected = keys;
+            } else {
+                selected.retain(|value| available.contains(value));
+            }
             for page in additions {
                 if !selected.contains(&page) {
                     selected.push(page);
@@ -974,6 +993,7 @@ mod tests {
     async fn category_and_option_compatibility_rules_execute_in_the_backend() -> Result<()> {
         let (_directory, manager) = fixture()?;
         let source=code("1.0.0").replace("comic={",r#"category={title:'Categories',parts:[{name:'genre',type:'fixed',categories:['action'],itemType:'search_with_namespace'}]};
+            favorites={loadComics:()=>({comics:[]})};
             search={optionList:[{label:'Sort',options:['new-New-first','invalid']}],load:()=>({comics:[]})};
             explore=[{title:'Explore',type:'multiPageComicList',load:()=>({comics:[]})}];comic={"#);
         manager
@@ -993,8 +1013,16 @@ mod tests {
         )?)?;
         assert_eq!(
             pages,
-            json!({"explore_pages":["Explore"],"categories":["Categories"],"favorites":[],"searchSources":["sample"]})
+            json!({"explore_pages":["Explore"],"categories":["Categories"],"favorites":["sample"],"searchSources":["sample"]})
         );
+        for (saved, expected) in [
+            (json!(["removed", "Sample", "sample"]), json!(["sample"])),
+            (json!([]), json!([])),
+        ] {
+            let pages: Value =
+                serde_json::from_str(&manager.reconcile_pages(json!({"favorites": saved}), None)?)?;
+            assert_eq!(pages["favorites"], expected);
+        }
         Ok(())
     }
     #[tokio::test]

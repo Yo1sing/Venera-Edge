@@ -30,6 +30,7 @@ import 'package:venera_edge/utils/tags_translation.dart';
 import 'package:venera_edge/utils/translations.dart';
 
 part 'favorite_actions.dart';
+part 'favorites_overview.dart';
 part 'side_bar.dart';
 part 'local_favorites_page.dart';
 part 'network_favorites_page.dart';
@@ -51,15 +52,17 @@ class _FavoritesPageState extends State<FavoritesPage> {
   String? folder;
 
   bool isNetwork = false;
+  bool openLocalSearch = false;
 
   FolderList? folderList;
 
   bool get isHomeShortcut => widget.initialLocalFolder != null;
 
-  void setFolder(bool isNetwork, String? folder) {
+  void setFolder(bool isNetwork, String? folder, {bool search = false}) {
     setState(() {
       this.isNetwork = isNetwork;
       this.folder = folder;
+      openLocalSearch = search;
     });
     folderList?.update();
     if (isHomeShortcut) return;
@@ -70,18 +73,59 @@ class _FavoritesPageState extends State<FavoritesPage> {
     appdata.writeImplicitData();
   }
 
+  Widget buildLeading(BuildContext context) {
+    if (isHomeShortcut) {
+      return BackButton(onPressed: () => Navigator.maybePop(context));
+    }
+    if (context.width > _kTwoPanelChangeWidth) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: 'Folders'.tl,
+      icon: const Icon(Icons.menu),
+      color: context.colorScheme.primary,
+      onPressed: showFolderSelector,
+    );
+  }
+
+  Widget folderTitle(String title, {bool nested = false}) {
+    return ListenableBuilder(
+      listenable: appdata.settings,
+      child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      builder: (context, child) {
+        final overview = appdata.settings['favoriteFolderTitleAction'] == 'returnToOverview';
+        final canShowSidebar = !isHomeShortcut && context.width <= _kTwoPanelChangeWidth;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: !overview && !canShowSidebar ? null : () {
+            if (isHomeShortcut) {
+              Navigator.maybePop(context);
+              return;
+            }
+            if (nested) Navigator.pop(context);
+            if (overview) {
+              setFolder(false, null);
+            } else {
+              showFolderSelector();
+            }
+          },
+          child: child,
+        );
+      },
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     final data = appdata.implicitData['favoriteFolder'];
     if (isHomeShortcut) {
       folder = widget.initialLocalFolder;
-    } else if (data != null) {
-      folder = data['name'];
-      isNetwork = data['isNetwork'] ?? false;
+    } else if (data is Map && data['name'] is String) {
+      folder = data['name'] as String;
+      isNetwork = data['isNetwork'] == true;
     }
     if (folder != null &&
         !isNetwork &&
+        folder != _localAllFolderLabel &&
         !LocalFavoritesManager().existsFolder(folder!)) {
       folder = null;
     }
@@ -171,40 +215,27 @@ class _FavoritesPageState extends State<FavoritesPage> {
 
   Widget buildBody() {
     if (folder == null) {
-      return CustomScrollView(
-        slivers: [
-          SliverAppbar(
-            leading: Tooltip(
-              message: "Folders".tl,
-              child: context.width <= _kTwoPanelChangeWidth
-                  ? IconButton(
-                      icon: const Icon(Icons.menu),
-                      color: context.colorScheme.primary,
-                      onPressed: showFolderSelector,
-                    )
-                  : null,
-            ),
-            title: GestureDetector(
-              onTap: context.width < _kTwoPanelChangeWidth
-                  ? showFolderSelector
-                  : null,
-              child: Text("Unselected".tl),
-            ),
-          ),
-        ],
-      );
+      return _FavoritesOverview(page: this);
     }
     if (!isNetwork) {
       return _LocalFavoritesPage(
-          folder: folder!, key: PageStorageKey("local_$folder"));
+        folder: folder!,
+        initialSearch: openLocalSearch,
+        key: PageStorageKey("local_$folder"),
+      );
     } else {
       var favoriteData = getFavoriteDataOrNull(folder!);
       if (favoriteData == null) {
         folder = null;
         return buildBody();
       } else {
-        return NetworkFavoritePage(favoriteData,
-            key: PageStorageKey("network_$folder"));
+        return PopScope(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) setFolder(false, null);
+          },
+          child: NetworkFavoritePage(favoriteData, key: PageStorageKey("network_$folder")),
+        );
       }
     }
   }

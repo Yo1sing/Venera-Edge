@@ -262,7 +262,12 @@ LoadingDialogController showLoadingDialog(
 
   var navigator = Navigator.of(context, rootNavigator: true);
 
-  navigator.push(loadingDialogRoute).then((value) => controller.closed = true);
+  navigator.push(loadingDialogRoute).then((_) {
+    if (!controller.closed) {
+      controller.closed = true;
+      onCancel?.call();
+    }
+  });
 
   controller._closeDialog = () {
     navigator.removeRoute(loadingDialogRoute);

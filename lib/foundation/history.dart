@@ -115,6 +115,26 @@ class History implements Comic {
   @override
   int get hashCode => Object.hash(id, type);
 
+  String get lastReadTime {
+    final date = time.toLocal();
+    String pad(int value) => value.toString().padLeft(2, '0');
+    return '${date.year}-${pad(date.month)}-${pad(date.day)} '
+        '${pad(date.hour)}:${pad(date.minute)}';
+  }
+
+  bool matchesKeywords(List<String> lowerCaseWords) {
+    if (lowerCaseWords.isEmpty) return true;
+    final source = type.comicSource;
+    final metadata = [
+      title,
+      subtitle,
+      id,
+      source?.key ?? sourceKey,
+      source?.name ?? (type == ComicType.local ? 'Local'.tl : ''),
+    ].join('\n').toLowerCase();
+    return lowerCaseWords.every(metadata.contains);
+  }
+
   @override
   String get description {
     var res = "";

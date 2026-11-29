@@ -20,51 +20,36 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
 
   var networkFolders = <String>[];
 
-  void findNetworkFolders() {
-    networkFolders.clear();
-    var all = ComicSource.all()
-        .where((e) => e.favoriteData != null)
-        .map((e) => e.favoriteData!.key)
-        .toList();
-    var settings = appdata.settings['favorites'] as List;
-    for (var p in settings) {
-      if (all.contains(p) && !networkFolders.contains(p)) {
-        networkFolders.add(p);
-      }
-    }
-  }
-
   @override
   void initState() {
     favPage = widget.favPage ??
         context.findAncestorStateOfType<_FavoritesPageState>()!;
-    favPage.folderList = this;
+    if (!widget.withAppbar) favPage.folderList = this;
     folders = LocalFavoritesManager().folderNames;
-    findNetworkFolders();
+    networkFolders = _visibleNetworkFavorites().map((f) => f.key).toList();
     appdata.settings.addListener(updateFolders);
     LocalFavoritesManager().addListener(updateFolders);
+    ComicSourceManager().addListener(updateFolders);
     super.initState();
   }
 
   @override
   void dispose() {
-    super.dispose();
+    if (favPage.folderList == this) favPage.folderList = null;
+    ComicSourceManager().removeListener(updateFolders);
     appdata.settings.removeListener(updateFolders);
     LocalFavoritesManager().removeListener(updateFolders);
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      height: double.infinity,
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardColor,
-        border: Border(
-          right: BorderSide(
-            color: context.colorScheme.outlineVariant,
-            width: 0.6,
-          ),
+    return Material(
+      color: Theme.of(context).cardColor,
+      shape: Border(
+        right: BorderSide(
+          color: context.colorScheme.outlineVariant,
+          width: 0.6,
         ),
       ),
       child: Column(
@@ -89,8 +74,20 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
               padding: widget.withAppbar
                   ? EdgeInsets.zero
                   : EdgeInsets.only(top: context.padding.top),
-              itemCount: folders.length + networkFolders.length + 3,
+              itemCount: folders.length + networkFolders.length + 4,
               itemBuilder: (context, index) {
+                if (index == 0) {
+                  return ListTile(
+                    leading: const Icon(Icons.dashboard_outlined),
+                    title: Text('Overview'.tl),
+                    selected: favPage.folder == null,
+                    onTap: () {
+                      favPage.setFolder(false, null);
+                      widget.onSelected?.call();
+                    },
+                  );
+                }
+                index--;
                 if (index == 0) {
                   return buildLocalTitle();
                 }
@@ -133,24 +130,12 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
               MenuEntry(
                 icon: Icons.add,
                 text: 'Create Folder'.tl,
-                onClick: () {
-                  newFolder().then((value) {
-                    setState(() {
-                      folders = LocalFavoritesManager().folderNames;
-                    });
-                  });
-                },
+                onClick: newFolder,
               ),
               MenuEntry(
                 icon: Icons.reorder,
                 text: 'Sort'.tl,
-                onClick: () {
-                  sortFolders().then((value) {
-                    setState(() {
-                      folders = LocalFavoritesManager().folderNames;
-                    });
-                  });
-                },
+                onClick: sortFolders,
               ),
             ],
           ),
@@ -284,7 +269,7 @@ class _LeftBarState extends State<_LeftBar> implements FolderList {
     if (!mounted) return;
     setState(() {
       folders = LocalFavoritesManager().folderNames;
-      findNetworkFolders();
+      networkFolders = _visibleNetworkFavorites().map((f) => f.key).toList();
     });
   }
 }

@@ -204,6 +204,7 @@ pub fn valid(key: &str, value: &Value) -> bool {
             validate_choice(value, &["none", "chinese", "english", "japanese"])
         }
         "newFavoriteAddTo" => validate_choice(value, &["start", "end"]),
+        "favoriteFolderTitleAction" => validate_choice(value, &["openSidebar", "returnToOverview"]),
         "moveFavoriteAfterRead" => validate_choice(value, &["none", "start", "end"]),
         "onClickFavorite" => validate_choice(value, &["viewDetail", "read"]),
         "longPressZoomPosition" => validate_choice(value, &["press", "center"]),

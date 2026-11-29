@@ -68,6 +68,7 @@
   "ignoreBadCertificate": false,
   "readerScrollSpeed": 1.0,
   "localFavoritesFirst": true,
+  "favoriteFolderTitleAction": "openSidebar",
   "autoCloseFavoritePanel": false,
   "showChapterComments": true,
   "showChapterCommentsAtEnd": false

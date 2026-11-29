@@ -23,6 +23,7 @@ class UpdateProgress {
   final String status;
   final FavoriteItemWithUpdateInfo? comic;
   final String? errorMessage;
+  final List<String> failedTitles;
 
   UpdateProgress.fromJson(Map<String, dynamic> json)
     : total = json['total'],
@@ -32,6 +33,7 @@ class UpdateProgress {
       updated = json['updated'],
       status = json['status'],
       errorMessage = json['error_message'],
+      failedTitles = List<String>.from(json['failed_titles'] ?? const []),
       comic = json['comic'] == null ? null : _comic(json['comic']);
 
   static FavoriteItemWithUpdateInfo _comic(Map<String, dynamic> row) =>

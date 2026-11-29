@@ -677,6 +677,7 @@ class SliverSearchBar extends StatefulWidget {
     this.onChanged,
     this.action,
     this.focusNode,
+    this.embedded = false,
   });
 
   final SearchBarController controller;
@@ -686,6 +687,8 @@ class SliverSearchBar extends StatefulWidget {
   final Widget? action;
 
   final FocusNode? focusNode;
+
+  final bool embedded;
 
   @override
   State<SliverSearchBar> createState() => _SliverSearchBarState();
@@ -716,13 +719,21 @@ class _SliverSearchBarState extends State<SliverSearchBar>
   }
 
   @override
+  void dispose() {
+    _controller._state = null;
+    _editingController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return SliverPersistentHeader(
       pinned: true,
       delegate: _SliverSearchBarDelegate(
         editingController: _editingController,
         controller: _controller,
-        topPadding: MediaQuery.of(context).padding.top,
+        topPadding: widget.embedded ? 0 : MediaQuery.paddingOf(context).top,
+        embedded: widget.embedded,
         onChanged: widget.onChanged,
         action: widget.action,
         focusNode: widget.focusNode,
@@ -738,6 +749,8 @@ class _SliverSearchBarDelegate extends SliverPersistentHeaderDelegate {
 
   final double topPadding;
 
+  final bool embedded;
+
   final void Function(String)? onChanged;
 
   final Widget? action;
@@ -748,6 +761,7 @@ class _SliverSearchBarDelegate extends SliverPersistentHeaderDelegate {
     required this.editingController,
     required this.controller,
     required this.topPadding,
+    required this.embedded,
     this.onChanged,
     this.action,
     this.focusNode,
@@ -773,7 +787,7 @@ class _SliverSearchBarDelegate extends SliverPersistentHeaderDelegate {
       child: Row(
         children: [
           const SizedBox(width: 8),
-          const BackButton(),
+          if (!embedded) const BackButton(),
           Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -821,7 +835,8 @@ class _SliverSearchBarDelegate extends SliverPersistentHeaderDelegate {
     return oldDelegate is! _SliverSearchBarDelegate ||
         editingController != oldDelegate.editingController ||
         controller != oldDelegate.controller ||
-        topPadding != oldDelegate.topPadding;
+        topPadding != oldDelegate.topPadding ||
+        embedded != oldDelegate.embedded;
   }
 }
 

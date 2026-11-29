@@ -84,33 +84,16 @@ class _NormalFavoritePage extends StatefulWidget {
 class _NormalFavoritePageState extends State<_NormalFavoritePage> {
   final comicListKey = GlobalKey<ComicListState>();
 
-  void showFolders() {
-    context
-        .findAncestorStateOfType<_FavoritesPageState>()!
-        .showFolderSelector();
-  }
-
   @override
   Widget build(BuildContext context) {
+    final favorites = context.findAncestorStateOfType<_FavoritesPageState>()!;
     return ComicList(
       key: comicListKey,
       leadingSliver: SliverAppbar(
         style:
             context.width < changePoint ? AppbarStyle.shadow : AppbarStyle.blur,
-        leading: Tooltip(
-          message: "Folders".tl,
-          child: context.width <= _kTwoPanelChangeWidth
-              ? IconButton(
-                  icon: const Icon(Icons.menu),
-                  color: context.colorScheme.primary,
-                  onPressed: showFolders,
-                )
-              : null,
-        ),
-        title: GestureDetector(
-          onTap: context.width < _kTwoPanelChangeWidth ? showFolders : null,
-          child: Text(widget.data.title),
-        ),
+        leading: favorites.buildLeading(context),
+        title: favorites.folderTitle(widget.data.title),
         actions: [
           Tooltip(
             message: "Refresh".tl,
@@ -135,22 +118,8 @@ class _NormalFavoritePageState extends State<_NormalFavoritePage> {
         ],
       ),
       errorLeading: Appbar(
-        leading: Tooltip(
-          message: "Folders".tl,
-          child: context.width <= _kTwoPanelChangeWidth
-              ? IconButton(
-                  icon: const Icon(Icons.menu),
-                  color: context.colorScheme.primary,
-                  onPressed: context
-                      .findAncestorStateOfType<_FavoritesPageState>()!
-                      .showFolderSelector,
-                )
-              : null,
-        ),
-        title: GestureDetector(
-          onTap: context.width < _kTwoPanelChangeWidth ? showFolders : null,
-          child: Text(widget.data.title),
-        ),
+        leading: favorites.buildLeading(context),
+        title: favorites.folderTitle(widget.data.title),
       ),
       loadPage: widget.data.loadComic == null
           ? null
@@ -199,70 +168,44 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
 
   Map<String, String>? folders;
 
-  void showFolders() {
-    context
-        .findAncestorStateOfType<_FavoritesPageState>()!
-        .showFolderSelector();
+  @override
+  void initState() {
+    super.initState();
+    loadPage();
   }
 
   void loadPage() async {
+    if (!_loading) setState(() => _loading = true);
     var res = await widget.data.loadFolders!();
-    _loading = false;
-    if (res.error) {
-      setState(() {
-        _errorMessage = res.errorMessage;
-      });
-    } else {
-      setState(() {
-        folders = res.data;
-      });
-    }
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _errorMessage = res.errorMessage;
+      if (res.success) folders = res.data;
+    });
   }
 
   void openFolder(String key, String title) {
-    context.to(() => _FavoriteFolder(widget.data, key, title));
+    final favorites = context.findAncestorStateOfType<_FavoritesPageState>()!;
+    context.to(() => _FavoriteFolder(widget.data, key, title, favorites));
   }
 
   @override
   Widget build(BuildContext context) {
+    final favorites = context.findAncestorStateOfType<_FavoritesPageState>()!;
     var sliverAppBar = SliverAppbar(
       style:
           context.width < changePoint ? AppbarStyle.shadow : AppbarStyle.blur,
-      leading: Tooltip(
-        message: "Folders".tl,
-        child: context.width <= _kTwoPanelChangeWidth
-            ? IconButton(
-                icon: const Icon(Icons.menu),
-                color: context.colorScheme.primary,
-                onPressed: showFolders,
-              )
-            : null,
-      ),
-      title: GestureDetector(
-        onTap: context.width < _kTwoPanelChangeWidth ? showFolders : null,
-        child: Text(widget.data.title),
-      ),
+      leading: favorites.buildLeading(context),
+      title: favorites.folderTitle(widget.data.title),
     );
 
     var appBar = Appbar(
-      leading: Tooltip(
-        message: "Folders".tl,
-        child: context.width <= _kTwoPanelChangeWidth
-            ? IconButton(
-                icon: const Icon(Icons.menu),
-                color: context.colorScheme.primary,
-                onPressed: showFolders,
-              )
-            : null,
-      ),
-      title: GestureDetector(
-        onTap: context.width < _kTwoPanelChangeWidth ? showFolders : null,
-        child: Text(widget.data.title),
-      ),
+      leading: favorites.buildLeading(context),
+      title: favorites.folderTitle(widget.data.title),
     );
 
     if (_loading) {
-      loadPage();
       return Column(
         children: [
           appBar,
@@ -281,12 +224,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
             child: NetworkError(
               message: _errorMessage!,
               withAppbar: false,
-              retry: () {
-                setState(() {
-                  _loading = true;
-                  _errorMessage = null;
-                });
-              },
+              retry: loadPage,
             ),
           )
         ],
@@ -316,9 +254,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
                     deleteFolder: widget.data.deleteFolder == null
                         ? null
                         : () => widget.data.deleteFolder!(keys[i]),
-                    updateState: () => setState(() {
-                      _loading = true;
-                    }),
+                    updateState: loadPage,
                   );
                 }
               } else {
@@ -328,9 +264,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
                   deleteFolder: widget.data.deleteFolder == null
                       ? null
                       : () => widget.data.deleteFolder!(keys[i]),
-                  updateState: () => setState(() {
-                    _loading = true;
-                  }),
+                  updateState: loadPage,
                 );
               }
             }),
@@ -360,9 +294,7 @@ class _MultiFolderFavoritesPageState extends State<_MultiFolderFavoritesPage> {
                         builder: (context) {
                           return _CreateFolderDialog(
                             widget.data,
-                            () => setState(() {
-                              _loading = true;
-                            }),
+                            loadPage,
                           );
                         },
                       );
@@ -536,7 +468,9 @@ class _CreateFolderDialogState extends State<_CreateFolderDialog> {
 }
 
 class _FavoriteFolder extends StatelessWidget {
-  _FavoriteFolder(this.data, this.folderID, this.title);
+  _FavoriteFolder(this.data, this.folderID, this.title, this.favorites);
+
+  final _FavoritesPageState favorites;
 
   final FavoriteData data;
 
@@ -552,7 +486,7 @@ class _FavoriteFolder extends StatelessWidget {
       key: comicListKey,
       enablePageStorage: true,
       leadingSliver: SliverAppbar(
-        title: Text(title),
+        title: favorites.folderTitle(title, nested: true),
         actions: [
           MenuButton(entries: [
             MenuEntry(
@@ -566,7 +500,7 @@ class _FavoriteFolder extends StatelessWidget {
         ],
       ),
       errorLeading: Appbar(
-        title: Text(title),
+        title: favorites.folderTitle(title, nested: true),
       ),
       loadPage:
           data.loadComic == null ? null : (i) => data.loadComic!(i, folderID),
