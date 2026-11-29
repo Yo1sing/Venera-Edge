@@ -52,7 +52,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.11.1";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1736613105;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1785551871;
 
 // Section: executor
 
@@ -8553,6 +8553,89 @@ fn wire__crate__api__script__ScriptRuntime_retain_impl(
         },
     )
 }
+fn wire__crate__api__sources__SourceManager_apply_provider_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SourceManager_apply_provider",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SourceManager>,
+            >>::sse_decode(&mut deserializer);
+            let api_library_id = <String>::sse_decode(&mut deserializer);
+            let api_key = <String>::sse_decode(&mut deserializer);
+            let api_mode = <String>::sse_decode(&mut deserializer);
+            let api_expected_url = <Option<String>>::sse_decode(&mut deserializer);
+            let api_cancellation = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<HttpCancellation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let mut api_cancellation_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![
+                                    flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                        &api_that, 0, false,
+                                    ),
+                                    flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                        &api_cancellation,
+                                        1,
+                                        false,
+                                    ),
+                                ],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                1 => {
+                                    api_cancellation_guard =
+                                        Some(api_cancellation.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let api_cancellation_guard = api_cancellation_guard.unwrap();
+                        let output_ok = crate::api::sources::SourceManager::apply_provider(
+                            &*api_that_guard,
+                            api_library_id,
+                            api_key,
+                            api_mode,
+                            api_expected_url,
+                            &*api_cancellation_guard,
+                        )
+                        .await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__sources__SourceManager_begin_edit_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -8674,6 +8757,81 @@ fn wire__crate__api__sources__SourceManager_catalog_impl(
                         let output_ok = crate::api::sources::SourceManager::catalog(
                             &*api_that_guard,
                             api_url,
+                            &*api_cancellation_guard,
+                        )
+                        .await?;
+                        Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__sources__SourceManager_check_bound_updates_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::SseCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "SourceManager_check_bound_updates",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SourceManager>,
+            >>::sse_decode(&mut deserializer);
+            let api_cancellation = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<HttpCancellation>,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| async move {
+                transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let mut api_cancellation_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![
+                                    flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                        &api_that, 0, false,
+                                    ),
+                                    flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                        &api_cancellation,
+                                        1,
+                                        false,
+                                    ),
+                                ],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                1 => {
+                                    api_cancellation_guard =
+                                        Some(api_cancellation.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let api_cancellation_guard = api_cancellation_guard.unwrap();
+                        let output_ok = crate::api::sources::SourceManager::check_bound_updates(
+                            &*api_that_guard,
                             &*api_cancellation_guard,
                         )
                         .await?;
@@ -12889,124 +13047,136 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        162 => wire__crate__api__sources__SourceManager_begin_edit_impl(
+        162 => wire__crate__api__sources__SourceManager_apply_provider_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        163 => {
+        163 => wire__crate__api__sources__SourceManager_begin_edit_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        164 => {
             wire__crate__api__sources__SourceManager_catalog_impl(port, ptr, rust_vec_len, data_len)
         }
-        164 => wire__crate__api__sources__SourceManager_check_updates_impl(
+        165 => wire__crate__api__sources__SourceManager_check_bound_updates_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        165 => wire__crate__api__sources__SourceManager_discard_edit_impl(
+        166 => wire__crate__api__sources__SourceManager_check_updates_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        166 => {
-            wire__crate__api__sources__SourceManager_install_impl(port, ptr, rust_vec_len, data_len)
-        }
-        167 => wire__crate__api__sources__SourceManager_install_url_impl(
+        167 => wire__crate__api__sources__SourceManager_discard_edit_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
         168 => {
+            wire__crate__api__sources__SourceManager_install_impl(port, ptr, rust_vec_len, data_len)
+        }
+        169 => wire__crate__api__sources__SourceManager_install_url_impl(
+            port,
+            ptr,
+            rust_vec_len,
+            data_len,
+        ),
+        170 => {
             wire__crate__api__sources__SourceManager_load_impl(port, ptr, rust_vec_len, data_len)
         }
-        169 => {
+        171 => {
             wire__crate__api__sources__SourceManager_open_impl(port, ptr, rust_vec_len, data_len)
         }
-        170 => {
+        172 => {
             wire__crate__api__sources__SourceManager_read_impl(port, ptr, rust_vec_len, data_len)
         }
-        172 => {
+        174 => {
             wire__crate__api__sources__SourceManager_remove_impl(port, ptr, rust_vec_len, data_len)
         }
-        173 => {
+        175 => {
             wire__crate__api__sources__SourceManager_save_impl(port, ptr, rust_vec_len, data_len)
         }
-        174 => wire__crate__api__sources__SourceManager_save_edit_impl(
+        176 => wire__crate__api__sources__SourceManager_save_edit_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        176 => {
+        178 => {
             wire__crate__api__sources__SourceManager_update_impl(port, ptr, rust_vec_len, data_len)
         }
-        177 => wire__crate__api__backup__SyncController_apply_restore_impl(
+        179 => wire__crate__api__backup__SyncController_apply_restore_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        179 => wire__crate__api__backup__SyncController_next_snapshot_impl(
+        181 => wire__crate__api__backup__SyncController_next_snapshot_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        180 => {
+        182 => {
             wire__crate__api__backup__SyncController_open_impl(port, ptr, rust_vec_len, data_len)
         }
-        182 => {
+        184 => {
             wire__crate__api__backup__SyncController_submit_impl(port, ptr, rust_vec_len, data_len)
         }
-        183 => {
+        185 => {
             wire__crate__api__settings__apply_app_data_edits_impl(port, ptr, rust_vec_len, data_len)
         }
-        184 => wire__crate__api__settings__apply_implicit_data_edits_impl(
+        186 => wire__crate__api__settings__apply_implicit_data_edits_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        187 => wire__crate__api__archive__compress_folder_impl(port, ptr, rust_vec_len, data_len),
-        188 => wire__crate__api__script__compute_script_impl(port, ptr, rust_vec_len, data_len),
-        190 => wire__crate__api__script__create_source_file_impl(port, ptr, rust_vec_len, data_len),
-        192 => wire__crate__api__media__delete_favorite_image_cache_impl(
+        189 => wire__crate__api__archive__compress_folder_impl(port, ptr, rust_vec_len, data_len),
+        190 => wire__crate__api__script__compute_script_impl(port, ptr, rust_vec_len, data_len),
+        192 => wire__crate__api__script__create_source_file_impl(port, ptr, rust_vec_len, data_len),
+        194 => wire__crate__api__media__delete_favorite_image_cache_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        193 => wire__crate__api__media__delete_legacy_favorite_covers_impl(
+        195 => wire__crate__api__media__delete_legacy_favorite_covers_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        194 => wire__crate__api__backup__export_app_data_impl(port, ptr, rust_vec_len, data_len),
-        195 => wire__crate__api__media__export_book_impl(port, ptr, rust_vec_len, data_len),
-        196 => wire__crate__api__archive__extract_archive_impl(port, ptr, rust_vec_len, data_len),
-        200 => wire__crate__api__http__http_request_impl(port, ptr, rust_vec_len, data_len),
-        201 => {
+        196 => wire__crate__api__backup__export_app_data_impl(port, ptr, rust_vec_len, data_len),
+        197 => wire__crate__api__media__export_book_impl(port, ptr, rust_vec_len, data_len),
+        198 => wire__crate__api__archive__extract_archive_impl(port, ptr, rust_vec_len, data_len),
+        202 => wire__crate__api__http__http_request_impl(port, ptr, rust_vec_len, data_len),
+        203 => {
             wire__crate__api__archive__import_comic_archive_impl(port, ptr, rust_vec_len, data_len)
         }
-        202 => wire__crate__api__backup__import_pica_data_impl(port, ptr, rust_vec_len, data_len),
-        203 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
-        204 => wire__crate__api__local__initialize_storage_impl(port, ptr, rust_vec_len, data_len),
-        205 => {
+        204 => wire__crate__api__backup__import_pica_data_impl(port, ptr, rust_vec_len, data_len),
+        205 => wire__crate__api__init_app_impl(port, ptr, rust_vec_len, data_len),
+        206 => wire__crate__api__local__initialize_storage_impl(port, ptr, rust_vec_len, data_len),
+        207 => {
             wire__crate__api__media__invalidate_view_image_impl(port, ptr, rust_vec_len, data_len)
         }
-        207 => wire__crate__api__local__list_comic_images_impl(port, ptr, rust_vec_len, data_len),
-        208 => wire__crate__api__settings__load_app_data_impl(port, ptr, rust_vec_len, data_len),
-        210 => wire__crate__api__media__modify_image_impl(port, ptr, rust_vec_len, data_len),
-        212 => {
+        209 => wire__crate__api__local__list_comic_images_impl(port, ptr, rust_vec_len, data_len),
+        210 => wire__crate__api__settings__load_app_data_impl(port, ptr, rust_vec_len, data_len),
+        212 => wire__crate__api__media__modify_image_impl(port, ptr, rust_vec_len, data_len),
+        214 => {
             wire__crate__api__archive__read_ehviewer_library_impl(port, ptr, rust_vec_len, data_len)
         }
-        213 => wire__crate__api__script__read_source_file_impl(port, ptr, rust_vec_len, data_len),
-        217 => wire__crate__api__script__source_files_impl(port, ptr, rust_vec_len, data_len),
-        218 => wire__crate__api__http__source_http_request_impl(port, ptr, rust_vec_len, data_len),
+        215 => wire__crate__api__script__read_source_file_impl(port, ptr, rust_vec_len, data_len),
+        219 => wire__crate__api__script__source_files_impl(port, ptr, rust_vec_len, data_len),
+        220 => wire__crate__api__http__source_http_request_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -13206,37 +13376,37 @@ fn pde_ffi_dispatcher_sync_impl(
             wire__crate__api__script__ScriptRuntime_resolve_event_impl(ptr, rust_vec_len, data_len)
         }
         161 => wire__crate__api__script__ScriptRuntime_retain_impl(ptr, rust_vec_len, data_len),
-        171 => wire__crate__api__sources__SourceManager_reconcile_pages_impl(
+        173 => wire__crate__api__sources__SourceManager_reconcile_pages_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        175 => wire__crate__api__sources__SourceManager_snapshot_impl(ptr, rust_vec_len, data_len),
-        178 => wire__crate__api__backup__SyncController_finish_restore_impl(
+        177 => wire__crate__api__sources__SourceManager_snapshot_impl(ptr, rust_vec_len, data_len),
+        180 => wire__crate__api__backup__SyncController_finish_restore_impl(
             ptr,
             rust_vec_len,
             data_len,
         ),
-        181 => wire__crate__api__backup__SyncController_snapshot_impl(ptr, rust_vec_len, data_len),
-        185 => wire__crate__api__local__chapter_directory_name_impl(ptr, rust_vec_len, data_len),
-        186 => wire__crate__api__http__clear_http_cache_impl(ptr, rust_vec_len, data_len),
-        189 => wire__crate__api__http__configure_source_http_impl(ptr, rust_vec_len, data_len),
-        191 => wire__crate__api__settings__default_settings_json_impl(ptr, rust_vec_len, data_len),
-        197 => wire__crate__api__follow_updates__find_update_time_impl(ptr, rust_vec_len, data_len),
-        198 => wire__crate__api__text__has_chinese_simplified_impl(ptr, rust_vec_len, data_len),
-        199 => wire__crate__api__text__has_chinese_traditional_impl(ptr, rust_vec_len, data_len),
-        206 => {
+        183 => wire__crate__api__backup__SyncController_snapshot_impl(ptr, rust_vec_len, data_len),
+        187 => wire__crate__api__local__chapter_directory_name_impl(ptr, rust_vec_len, data_len),
+        188 => wire__crate__api__http__clear_http_cache_impl(ptr, rust_vec_len, data_len),
+        191 => wire__crate__api__http__configure_source_http_impl(ptr, rust_vec_len, data_len),
+        193 => wire__crate__api__settings__default_settings_json_impl(ptr, rust_vec_len, data_len),
+        199 => wire__crate__api__follow_updates__find_update_time_impl(ptr, rust_vec_len, data_len),
+        200 => wire__crate__api__text__has_chinese_simplified_impl(ptr, rust_vec_len, data_len),
+        201 => wire__crate__api__text__has_chinese_traditional_impl(ptr, rust_vec_len, data_len),
+        208 => {
             wire__crate__api__http__is_cloudflare_challenge_page_impl(ptr, rust_vec_len, data_len)
         }
-        209 => wire__crate__api__script__load_source_data_impl(ptr, rust_vec_len, data_len),
-        211 => wire__crate__api__settings__preview_app_data_edits_impl(ptr, rust_vec_len, data_len),
-        214 => wire__crate__api__settings__reader_setting_impl(ptr, rust_vec_len, data_len),
-        215 => wire__crate__api__text__simplified_to_traditional_impl(ptr, rust_vec_len, data_len),
-        216 => wire__crate__api__local__sort_comic_images_impl(ptr, rust_vec_len, data_len),
-        219 => wire__crate__api__tags__tag_suggestions_impl(ptr, rust_vec_len, data_len),
-        220 => wire__crate__api__text__traditional_to_simplified_impl(ptr, rust_vec_len, data_len),
-        221 => wire__crate__api__tags__translate_tag_impl(ptr, rust_vec_len, data_len),
-        222 => wire__crate__api__script__update_source_data_impl(ptr, rust_vec_len, data_len),
+        211 => wire__crate__api__script__load_source_data_impl(ptr, rust_vec_len, data_len),
+        213 => wire__crate__api__settings__preview_app_data_edits_impl(ptr, rust_vec_len, data_len),
+        216 => wire__crate__api__settings__reader_setting_impl(ptr, rust_vec_len, data_len),
+        217 => wire__crate__api__text__simplified_to_traditional_impl(ptr, rust_vec_len, data_len),
+        218 => wire__crate__api__local__sort_comic_images_impl(ptr, rust_vec_len, data_len),
+        221 => wire__crate__api__tags__tag_suggestions_impl(ptr, rust_vec_len, data_len),
+        222 => wire__crate__api__text__traditional_to_simplified_impl(ptr, rust_vec_len, data_len),
+        223 => wire__crate__api__tags__translate_tag_impl(ptr, rust_vec_len, data_len),
+        224 => wire__crate__api__script__update_source_data_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

@@ -6,13 +6,15 @@ use anyhow::{anyhow, ensure, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
+mod providers;
+use providers::{Offer, Plan};
 
 #[derive(Clone, Serialize)]
 pub struct Source {
@@ -31,8 +33,16 @@ impl Source {
 #[derive(Default)]
 struct State {
     sources: Vec<Source>,
-    updates: HashMap<String, String>,
+    updates: BTreeMap<String, String>,
+    candidates: HashMap<String, Offer>,
+    check_errors: Vec<String>,
     revision: u64,
+}
+impl State {
+    fn forget_update(&mut self, key: &str) {
+        self.updates.remove(key);
+        self.candidates.remove(key);
+    }
 }
 pub struct Manager {
     engine: Arc<Engine>,
@@ -54,8 +64,8 @@ fn check_cancel(cancel: &HttpCancellation) -> Result<()> {
 fn evaluate(engine: &Engine, code: &str) -> Result<Value> {
     crate::script::unpack(&serde_json::from_str(&engine.evaluate(code)?)?)
 }
-/// A source key may be listed by several repositories. Keep the greatest
-/// advertised version instead of trusting repository order.
+/// Legacy URL-list checks report version hints for unbound scripts.
+/// These hints are never used as provider download candidates.
 fn newest_version<'a>(
     engine: &Engine,
     entries: impl Iterator<Item = &'a Value>,
@@ -137,14 +147,37 @@ impl Manager {
         })
     }
     pub fn snapshot(&self) -> Result<String> {
+        let settings = self.provider_settings()?;
         let state = self
             .state
             .lock()
             .map_err(|_| anyhow!("Source state poisoned"))?;
-        Ok(
-            json!({"sources":state.sources,"updates":state.updates,"revision":state.revision})
-                .to_string(),
-        )
+        let mut updates = state.updates.clone();
+        // Flutter compares serialized snapshots before publishing parsed sources.
+        let mut libraries = BTreeMap::new();
+        for (key, offer) in &state.candidates {
+            if state
+                .sources
+                .iter()
+                .any(|s| s.key() == key && offer.current(s, &settings))
+            {
+                libraries.insert(key, &offer.library);
+            } else {
+                updates.remove(key);
+            }
+        }
+        let order: HashMap<_, _> = settings["comicSourceOrder"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .enumerate()
+            .map(|(position, key)| (key, position))
+            .collect();
+        let mut sources: Vec<_> = state.sources.iter().collect();
+        sources.sort_by_key(|source| order.get(source.key()).copied().unwrap_or(usize::MAX));
+        Ok(json!({"sources":sources,"updates":updates,"revision":state.revision,
+            "updateLibraries":libraries, "provenance":settings["comicSourceProvenance"], "checkErrors":state.check_errors}).to_string())
     }
     fn find(&self, key: &str) -> Result<Source> {
         self.state
@@ -234,6 +267,7 @@ impl Manager {
         code: String,
         name: &str,
         expected: Option<&str>,
+        plan: Option<&Plan<'_>>,
         cancel: &HttpCancellation,
     ) -> Result<String> {
         let metadata = self.validate(&code, expected, cancel).await?;
@@ -246,7 +280,17 @@ impl Manager {
             guard = crate::backup_storage::OPERATIONS.read() => guard,
         };
         let _mutation = tokio::select! {_=cancel.cancelled()=>return Err(anyhow!("Source operation cancelled")),guard=self.mutations.lock()=>guard};
-        let previous = if let Some(expected) = expected {
+        if let Some(plan) = plan {
+            self.recheck_plan(plan)?;
+            if let Some(offer) = plan.update_offer() {
+                ensure!(
+                    metadata["version"] == offer.version,
+                    "Downloaded version differs from the checked catalog"
+                );
+            }
+        }
+        let replacing = expected.filter(|_| plan.is_none_or(|p| !p.installing()));
+        let previous = if let Some(expected) = replacing {
             Some(self.find(expected)?)
         } else {
             None
@@ -282,23 +326,44 @@ impl Manager {
             None => self.available_path(name)?,
         };
         check_cancel(cancel)?;
-        atomic_write(&path, &code)?;
-        let mut activated = match evaluate(
+        let mut activated = evaluate(
             &self.engine,
-            &format!("__sources.activate({})", prepared.metadata["token"]),
-        ) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                let rollback = match &previous {
-                    Some(source) => atomic_write(&path, &source.code),
-                    None => fs::remove_file(&path).map_err(Into::into),
-                };
-                rollback.context(format!(
-                    "Runtime commit failed ({error:#}); source file rollback failed"
-                ))?;
-                return Err(error);
+            &format!(
+                "__sources.beginChange({},{})",
+                json!(key),
+                prepared.metadata["token"]
+            ),
+        )?;
+        let commit = || atomic_write(&path, &code);
+        let saved = crate::backup_storage::exclusive(|| {
+            if let Some(plan) = plan {
+                crate::settings::with_source_settings(
+                    self.root(),
+                    |settings| plan.edit_settings(settings),
+                    commit,
+                )
+            } else if previous.is_none() {
+                // Locally installed scripts must not inherit a binding imported
+                // for a script that is no longer present on this device.
+                crate::settings::with_source_settings(
+                    self.root(),
+                    |settings| {
+                        if let Some(records) = settings["comicSourceProvenance"].as_object_mut() {
+                            records.remove(&key);
+                        }
+                        Ok(())
+                    },
+                    commit,
+                )
+            } else {
+                commit()
             }
-        };
+        });
+        evaluate(
+            &self.engine,
+            &format!("__sources.finishChange({},{})", json!(key), saved.is_ok()),
+        )?;
+        saved?;
         activated
             .as_object_mut()
             .context("Invalid metadata")?
@@ -319,7 +384,7 @@ impl Manager {
             } else {
                 state.sources.push(source);
             }
-            state.updates.remove(&key);
+            state.forget_update(&key);
             state.revision += 1;
         }
         drop(_blocked);
@@ -334,7 +399,7 @@ impl Manager {
         name: String,
         cancel: &HttpCancellation,
     ) -> Result<String> {
-        self.commit(code, &name, None, cancel).await
+        self.commit(code, &name, None, None, cancel).await
     }
     pub async fn save(
         &self,
@@ -342,7 +407,8 @@ impl Manager {
         code: String,
         cancel: &HttpCancellation,
     ) -> Result<String> {
-        self.commit(code, "source.js", Some(&key), cancel).await
+        self.commit(code, "source.js", Some(&key), None, cancel)
+            .await
     }
     pub fn read(&self, key: &str) -> Result<String> {
         Ok(fs::read_to_string(self.find(key)?.file_path)?)
@@ -390,21 +456,36 @@ impl Manager {
         let _exclusive = tokio::select! {_=cancel.cancelled()=>return Err(anyhow!("Source operation cancelled")),guard=lock.write_owned()=>guard};
         let _blocked = self.block(key, cancel).await?;
         check_cancel(cancel)?;
-        fs::remove_file(&source.file_path)?;
-        if let Err(error) = self
-            .engine
-            .evaluate(&format!("__sources.remove({})", json!(key)))
-        {
-            atomic_write(Path::new(&source.file_path), &source.code)
-                .context("Unable to restore removed source")?;
-            return Err(error);
-        }
+        evaluate(
+            &self.engine,
+            &format!("__sources.beginChange({},null)", json!(key)),
+        )?;
+        let saved = crate::backup_storage::exclusive(|| {
+            crate::settings::with_source_settings(
+                self.root(),
+                |settings| {
+                    if let Some(records) = settings["comicSourceProvenance"].as_object_mut() {
+                        records.remove(key);
+                    }
+                    if let Some(order) = settings["comicSourceOrder"].as_array_mut() {
+                        order.retain(|item| item != key);
+                    }
+                    Ok(())
+                },
+                || Ok(fs::remove_file(&source.file_path)?),
+            )
+        });
+        evaluate(
+            &self.engine,
+            &format!("__sources.finishChange({},{})", json!(key), saved.is_ok()),
+        )?;
+        saved?;
         let mut state = self
             .state
             .lock()
             .map_err(|_| anyhow!("Source state poisoned"))?;
         state.sources.retain(|source| source.key() != key);
-        state.updates.remove(key);
+        state.forget_update(key);
         state.revision += 1;
         Ok(())
     }
@@ -459,46 +540,43 @@ impl Manager {
         self.install(code, name, cancel).await
     }
     pub async fn update(&self, key: String, cancel: &HttpCancellation) -> Result<String> {
-        let source = self.find(&key)?;
-        let url = source.metadata["url"]
-            .as_str()
-            .context("Invalid source URL")?;
-        let code = String::from_utf8(self.download(url, cancel).await?)?;
-        self.save(key, code, cancel).await
+        self.manual_update(&key, cancel).await
     }
     pub async fn catalog(&self, url: String, cancel: &HttpCancellation) -> Result<String> {
-        let bytes = self.download(&url, cancel).await?;
+        Ok(serde_json::to_string(
+            &self.catalog_entries(&url, cancel).await?,
+        )?)
+    }
+    async fn catalog_entries(&self, url: &str, cancel: &HttpCancellation) -> Result<Vec<Value>> {
+        let bytes = self.download(url, cancel).await?;
         let mut entries: Vec<Value> = serde_json::from_slice(&bytes)?;
-        let base = url::Url::parse(&url)?;
-        let mut keys = HashSet::new();
+        let base = url::Url::parse(url)?;
+        let mut scripts = HashSet::new();
         for entry in &mut entries {
             let key = entry["key"]
                 .as_str()
                 .context("Catalog entry requires key")?
                 .to_owned();
-            ensure!(keys.insert(key), "Duplicate source key in catalog");
             for field in ["name", "version"] {
                 ensure!(entry[field].is_string(), "Catalog entry requires {field}");
             }
-            let explicit = entry["url"]
+            let path = entry["url"]
                 .as_str()
-                .and_then(|value| url::Url::parse(value).ok())
-                .filter(|url| ["http", "https"].contains(&url.scheme()));
-            let resolved = match explicit {
-                Some(url) => url,
-                None => base.join(
-                    entry["fileName"]
-                        .as_str()
-                        .context("Catalog entry requires URL or fileName")?,
-                )?,
-            };
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| entry["fileName"].as_str())
+                .context("Catalog entry requires URL or fileName")?;
+            let resolved = base.join(path)?;
             ensure!(
-                ["http", "https"].contains(&resolved.scheme()),
+                ["http", "https"].contains(&resolved.scheme()) && resolved.host().is_some(),
                 "Invalid catalog source URL"
+            );
+            ensure!(
+                scripts.insert((key, resolved.clone())),
+                "Duplicate source script in catalog"
             );
             entry["url"] = resolved.to_string().into();
         }
-        Ok(serde_json::to_string(&entries)?)
+        Ok(entries)
     }
     pub async fn check_updates(
         &self,
@@ -535,9 +613,13 @@ impl Manager {
             .map_err(|_| anyhow!("Source state poisoned"))?
             .sources
             .clone();
-        let mut updates = HashMap::new();
+        let mut updates = BTreeMap::new();
+        let settings = self.provider_settings()?;
         for source in sources {
             let key = source.key();
+            if settings["comicSourceProvenance"][key]["originId"].is_string() {
+                continue;
+            }
             let newest = newest_version(
                 &self.engine,
                 entries
@@ -565,6 +647,8 @@ impl Manager {
                 .lock()
                 .map_err(|_| anyhow!("Source state poisoned"))?;
             state.updates = updates.clone();
+            state.candidates.clear();
+            state.check_errors.clear();
             state.revision += 1;
         }
         Ok(serde_json::to_string(&updates)?)
@@ -676,6 +760,8 @@ impl Manager {
                 .map_err(|_| anyhow!("Source state poisoned"))?;
             state.sources = sources.clone();
             state.updates.clear();
+            state.candidates.clear();
+            state.check_errors.clear();
             state.revision += 1;
         }
         drop(blocked);
@@ -782,6 +868,217 @@ mod tests {
     }
     fn version(manager: &Manager) -> Result<Value> {
         evaluate(&manager.engine, "ComicSource.sources.sample.version")
+    }
+
+    #[tokio::test]
+    async fn catalog_switching_and_updates_stay_with_the_selected_provider() -> Result<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let (_directory, manager) = fixture()?;
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", server.local_addr()?);
+        let catalog = |name: &str, version: &str| json!({"name":name,"key":"sample","version":version,"fileName":format!("{name}.js")});
+        let routes = Arc::new(Mutex::new(HashMap::from([
+            (
+                "/a.json".to_string(),
+                json!([catalog("a", "2.0.0"), catalog("alternate", "9.0.0")]).to_string(),
+            ),
+            (
+                "/b.json".to_string(),
+                json!([catalog("b", "5.0.0")]).to_string(),
+            ),
+            ("/a.js".to_string(), code("2.0.0")),
+            (
+                "/b.js".to_string(),
+                code("5.0.0").replace("key='sample'", "key='wrong'"),
+            ),
+        ])));
+        let replies = routes.clone();
+        let http = tokio::spawn(async move {
+            while let Ok((socket, _)) = server.accept().await {
+                let mut stream = BufReader::new(socket);
+                let mut line = String::new();
+                if stream.read_line(&mut line).await.is_err() {
+                    break;
+                }
+                let data = replies
+                    .lock()
+                    .unwrap()
+                    .get(line.split_whitespace().nth(1).unwrap_or(""))
+                    .cloned();
+                let (status, body) =
+                    data.map_or(("404 Not Found", String::new()), |body| ("200 OK", body));
+                let _ = stream.get_mut().write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await;
+            }
+        });
+        let edit = |change: &dyn Fn(&mut Value)| {
+            crate::settings::with_source_settings(
+                manager.root(),
+                |settings| {
+                    change(settings);
+                    Ok(())
+                },
+                || Ok(()),
+            )
+        };
+        edit(&|settings| {
+            settings["comicSourceLibraries"] = json!([
+                {"id":"b","url":format!("{base}/b.json"),"enabled":true},
+                {"id":"a","url":format!("{base}/a.json"),"enabled":true}
+            ]);
+            settings["autoUpdateComicSources"] = true.into();
+        })?;
+        let cancel = HttpCancellation::new();
+        manager
+            .install(code("1.0.0"), "custom.js".into(), &cancel)
+            .await?;
+        assert_eq!(manager.check_bound_updates(&cancel).await?, "{}");
+        assert!(manager
+            .apply_provider("a", "sample", "bind", None, &cancel)
+            .await
+            .is_err());
+        manager
+            .apply_provider(
+                "a",
+                "sample",
+                "bind",
+                Some(&format!("{base}/a.js")),
+                &cancel,
+            )
+            .await?;
+        assert_eq!(version(&manager)?, "1.0.0");
+        assert_eq!(
+            serde_json::from_str::<Value>(&manager.check_bound_updates(&cancel).await?)?,
+            json!({"sample":"2.0.0"})
+        );
+        let path = manager.find("sample")?.file_path;
+        assert!(manager
+            .apply_provider("b", "sample", "switch", None, &cancel)
+            .await
+            .is_err());
+        assert_eq!(
+            manager.provider_settings()?["comicSourceProvenance"]["sample"]["originId"],
+            "a"
+        );
+        assert_eq!(fs::read_to_string(&path)?, code("1.0.0"));
+        assert!(manager
+            .apply_provider("b", "sample", "autoUpdate", None, &cancel)
+            .await
+            .is_err());
+
+        // Change policy after download/validation but before the source lock can be acquired.
+        let reader = manager.engine.source_lock("sample").read_owned().await;
+        let worker = manager.clone();
+        let job = crate::script::executor().spawn(async move {
+            worker
+                .apply_provider("a", "sample", "autoUpdate", None, &HttpCancellation::new())
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while manager.mutations.try_lock().is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await?;
+        edit(&|settings| {
+            settings["autoUpdateComicSources"] = false.into();
+        })?;
+        drop(reader);
+        assert!(job.await?.is_err());
+        assert_eq!(version(&manager)?, "1.0.0");
+        assert_eq!(fs::read_to_string(&path)?, code("1.0.0"));
+        manager
+            .apply_provider("a", "sample", "update", None, &cancel)
+            .await?;
+        assert_eq!(version(&manager)?, "2.0.0");
+
+        routes.lock().unwrap().insert("/b.js".into(), code("5.0.0"));
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // Deny replacement after validation and the binding write both succeed.
+            let locked = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)?;
+            assert!(manager
+                .apply_provider("b", "sample", "switch", None, &cancel)
+                .await
+                .is_err());
+            assert_eq!(version(&manager)?, "2.0.0");
+            assert_eq!(
+                manager.provider_settings()?["comicSourceProvenance"]["sample"]["originId"],
+                "a"
+            );
+            drop(locked);
+            assert_eq!(fs::read_to_string(&path)?, code("2.0.0"));
+        }
+        manager
+            .apply_provider("b", "sample", "switch", None, &cancel)
+            .await?;
+        assert_eq!(version(&manager)?, "5.0.0");
+        assert_eq!(manager.find("sample")?.file_path, path);
+        routes
+            .lock()
+            .unwrap()
+            .insert("/b.json".into(), json!([catalog("b", "6.0.0")]).to_string());
+        assert_eq!(
+            serde_json::from_str::<Value>(&manager.check_bound_updates(&cancel).await?)?,
+            json!({"sample":"6.0.0"})
+        );
+        edit(&|settings| settings["comicSourceLibraries"][0]["enabled"] = false.into())?;
+        assert_eq!(
+            serde_json::from_str::<Value>(&manager.snapshot()?)?["updates"],
+            json!({})
+        );
+        assert!(manager.update("sample".into(), &cancel).await.is_err());
+        manager.load(&cancel).await?;
+        assert_eq!(
+            manager.provider_settings()?["comicSourceProvenance"]["sample"]["originId"],
+            "b"
+        );
+        assert_eq!(version(&manager)?, "5.0.0");
+        manager.remove("sample", &cancel).await?;
+        assert!(manager.provider_settings()?["comicSourceProvenance"]["sample"].is_null());
+        manager
+            .apply_provider(
+                "a",
+                "sample",
+                "install",
+                Some(&format!("{base}/a.js")),
+                &cancel,
+            )
+            .await?;
+        assert_eq!(
+            manager.provider_settings()?["comicSourceProvenance"]["sample"]["originId"],
+            "a"
+        );
+        routes.lock().unwrap().insert("/a.json".into(), json!([
+            catalog("a","3.0.0"), {"name":"Extra","key":"extra","version":"2.0.0","fileName":"extra.js"}
+        ]).to_string());
+        manager
+            .install(
+                code("1.0.0").replace("key='sample'", "key='extra'"),
+                "extra.js".into(),
+                &cancel,
+            )
+            .await?;
+        manager
+            .apply_provider("a", "extra", "bind", None, &cancel)
+            .await?;
+        assert_eq!(
+            serde_json::from_str::<Value>(&manager.check_bound_updates(&cancel).await?)?,
+            json!({"sample":"3.0.0","extra":"2.0.0"})
+        );
+        let snapshot = manager.snapshot()?;
+        assert_eq!(
+            serde_json::from_str::<Value>(&snapshot)?["updateLibraries"],
+            json!({"extra":"a","sample":"a"})
+        );
+        for _ in 0..20 {
+            assert_eq!(manager.snapshot()?, snapshot);
+        }
+        http.abort();
+        Ok(())
     }
     #[tokio::test]
     async fn source_init_can_update_a_setting_default_without_losing_its_definition() -> Result<()>

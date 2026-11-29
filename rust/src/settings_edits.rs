@@ -50,6 +50,10 @@ pub enum Edit {
         #[serde(flatten)]
         edit: crate::search_history::RecordEdit,
     },
+    SourceLibrary {
+        #[serde(flatten)]
+        edit: crate::source_libraries::LibraryEdit,
+    },
 }
 
 #[derive(Deserialize)]
@@ -106,13 +110,19 @@ fn normalized_source_list_urls(values: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-fn sync_legacy_source_list_url(settings: &mut Value) {
-    let first = settings["comicSourceListUrls"]
+pub(crate) fn legacy_libraries(settings: &Value, existing: &Value) -> Value {
+    let single = [settings["comicSourceListUrl"].clone()];
+    let urls = settings["comicSourceListUrls"]
         .as_array()
-        .and_then(|values| values.first())
-        .cloned()
-        .unwrap_or_else(|| json!(""));
-    settings["comicSourceListUrl"] = first;
+        .map(Vec::as_slice)
+        .unwrap_or(&single);
+    crate::source_libraries::from_legacy(&Value::Array(normalized_source_list_urls(urls)), existing)
+}
+
+fn apply_legacy_urls(settings: &mut Value) {
+    settings["comicSourceLibraries"] =
+        legacy_libraries(settings, &settings["comicSourceLibraries"]);
+    crate::source_libraries::synchronize(settings);
 }
 
 fn normalized_home_layout(value: &Value) -> Option<Value> {
@@ -208,6 +218,8 @@ fn normalized_chapter_orders(key: &str, value: &Value) -> Option<Value> {
 
 pub fn valid(key: &str, value: &Value) -> bool {
     match key {
+        "comicSourceLibraries" => crate::source_libraries::normalize(value).as_ref() == Some(value),
+        "comicSourceOrder" => crate::source_libraries::strings(value).as_ref() == Some(value),
         "comicChapterOrder" | "comicChapterReadingOrder" => {
             normalized_chapter_orders(key, value).as_ref() == Some(value)
         }
@@ -411,6 +423,9 @@ fn normalize_override(value: &Value) -> Value {
 
 pub fn normalized_value(key: &str, value: &Value) -> Option<Value> {
     match key {
+        "comicSourceLibraries" => crate::source_libraries::normalize(value),
+        "comicSourceProvenance" => crate::source_libraries::provenance(value),
+        "comicSourceOrder" => crate::source_libraries::strings(value),
         "comicChapterOrder" | "comicChapterReadingOrder" => normalized_chapter_orders(key, value),
         "homeLayout" => normalized_home_layout(value),
         "readerSpreadOverrides" => normalized_spread_overrides(value),
@@ -475,9 +490,10 @@ pub fn normalize(saved: &Value) -> Value {
         restored["comicSourceListUrls"] =
             Value::Array(normalized_source_list_urls(&[Value::String(legacy)]));
     }
-    // Keep the legacy single-value setting in step with the list so older
-    // builds and older synced clients still see the primary repository.
-    sync_legacy_source_list_url(&mut restored);
+    if !saved["comicSourceLibraries"].is_array() {
+        restored["comicSourceLibraries"] = legacy_libraries(&restored, &Value::Null);
+    }
+    crate::source_libraries::synchronize(&mut restored);
     restored
 }
 
@@ -496,6 +512,9 @@ pub fn apply(data: &mut Value, edits: Vec<Edit>, strict: bool) -> Result<Vec<Str
 
 fn apply_one(data: &mut Value, edit: Edit) -> Result<()> {
     match edit {
+        Edit::SourceLibrary { edit } => {
+            crate::source_libraries::apply(&mut data["settings"], edit)?
+        }
         Edit::Search { keyword, remove } => {
             crate::search_history::edit_keyword(data, keyword, remove)?
         }
@@ -585,7 +604,11 @@ fn change_global(settings: &mut Value, key: &str, change: Change) -> Result<()> 
     ensure!(
         !matches!(
             key,
-            "deviceId" | "dataVersion" | "comicSpecificSettings" | "deviceSpecificSettings"
+            "deviceId"
+                | "dataVersion"
+                | "comicSpecificSettings"
+                | "deviceSpecificSettings"
+                | "comicSourceProvenance"
         ),
         "Setting is managed by the backend: {key}"
     );
@@ -630,7 +653,9 @@ fn change_global(settings: &mut Value, key: &str, change: Change) -> Result<()> 
             if !list.contains(&item) {
                 list.push(item);
             }
-            sync_legacy_source_list_url(settings);
+            if key == "comicSourceListUrls" {
+                apply_legacy_urls(settings);
+            }
             return Ok(());
         }
         Change::Remove { value } => {
@@ -645,15 +670,23 @@ fn change_global(settings: &mut Value, key: &str, change: Change) -> Result<()> 
                 .as_array_mut()
                 .context("Setting is not a list")?
                 .retain(|item| item.as_str() != Some(&value));
-            sync_legacy_source_list_url(settings);
+            if key == "comicSourceListUrls" {
+                apply_legacy_urls(settings);
+            }
             return Ok(());
         }
     };
     ensure!(valid(key, &value), "Invalid value for {key}");
     settings[key] = value;
     apply_reader_dependencies(settings, key);
-    if key == "comicSourceListUrls" {
-        sync_legacy_source_list_url(settings);
+    match key {
+        "comicSourceListUrl" => {
+            settings["comicSourceListUrls"] = json!([settings[key]]);
+            apply_legacy_urls(settings);
+        }
+        "comicSourceListUrls" => apply_legacy_urls(settings),
+        "comicSourceLibraries" => crate::source_libraries::synchronize(settings),
+        _ => {}
     }
     Ok(())
 }

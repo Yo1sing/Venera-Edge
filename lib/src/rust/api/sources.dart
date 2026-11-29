@@ -10,12 +10,22 @@ import 'script.dart';
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<SourceManager>>
 abstract class SourceManager implements RustOpaqueInterface {
+  Future<String> applyProvider({
+    required String libraryId,
+    required String key,
+    required String mode,
+    String? expectedUrl,
+    required HttpCancellation cancellation,
+  });
+
   Future<String> beginEdit({required String key});
 
   Future<String> catalog({
     required String url,
     required HttpCancellation cancellation,
   });
+
+  Future<String> checkBoundUpdates({required HttpCancellation cancellation});
 
   Future<String> checkUpdates({
     required List<String> urls,

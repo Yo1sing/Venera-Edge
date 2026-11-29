@@ -69,6 +69,27 @@ impl SourceManager {
     pub async fn catalog(&self, url: String, cancellation: &HttpCancellation) -> Result<String> {
         self.inner.catalog(url, cancellation).await
     }
+    pub async fn apply_provider(
+        &self,
+        library_id: String,
+        key: String,
+        mode: String,
+        expected_url: Option<String>,
+        cancellation: &HttpCancellation,
+    ) -> Result<String> {
+        self.inner
+            .apply_provider(
+                &library_id,
+                &key,
+                &mode,
+                expected_url.as_deref(),
+                cancellation,
+            )
+            .await
+    }
+    pub async fn check_bound_updates(&self, cancellation: &HttpCancellation) -> Result<String> {
+        self.inner.check_bound_updates(cancellation).await
+    }
     pub async fn check_updates(
         &self,
         urls: Vec<String>,

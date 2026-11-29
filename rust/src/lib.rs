@@ -20,6 +20,7 @@ mod script_html;
 mod search_history;
 mod settings;
 mod settings_edits;
+mod source_libraries;
 mod source_settings;
 mod sources;
 mod text;

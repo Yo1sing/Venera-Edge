@@ -20,7 +20,9 @@ import 'package:venera_edge/components/components.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
+import 'package:venera_edge/foundation/comic_source/source_library.dart';
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/foundation/source_update_service.dart';
 import 'package:venera_edge/src/rust/api/http.dart' show HttpCancellation;
 import 'package:venera_edge/network/cookie_jar.dart';
 import 'package:venera_edge/pages/webview.dart';
@@ -65,11 +67,9 @@ class ComicSourcePage extends StatelessWidget {
     HttpCancellation? cancellation,
   ]) async {
     if (ComicSource.all().isEmpty) return 0;
-    final urls = _readUrls();
-    if (urls.isEmpty) return 0;
     final token = cancellation ?? HttpCancellation();
     try {
-      return await ComicSourceManager().checkUpdates(urls, token);
+      return await SourceUpdateService.instance.check(token);
     } catch (error, stack) {
       Log.error('Check source updates', error, stack);
       return -1;
@@ -102,12 +102,14 @@ class _BodyState extends State<_Body> {
   void initState() {
     super.initState();
     ComicSourceManager().addListener(updateUI);
+    appdata.settings.addListener(updateUI);
   }
 
   @override
   void dispose() {
     super.dispose();
     ComicSourceManager().removeListener(updateUI);
+    appdata.settings.removeListener(updateUI);
     for (final operation in _operations) {
       operation.cancel();
     }
@@ -121,6 +123,12 @@ class _BodyState extends State<_Body> {
           title: Text('Comic Source'.tl),
           style: AppbarStyle.shadow,
           actions: [
+            if (ComicSource.all().length > 1)
+              prism.IconButton(
+                tooltip: 'Reorder comic sources'.tl,
+                icon: const Icon(Icons.reorder),
+                onPressed: _reorderSources,
+              ),
             const _CheckUpdatesButton(),
             prism.IconButton(
               tooltip: 'Manage subscription URLs'.tl,
@@ -146,6 +154,7 @@ class _BodyState extends State<_Body> {
             ),
           ],
         ),
+        const SliverToBoxAdapter(child: _SourceUpdateSettings()),
         for (final source in ComicSource.all())
           _SliverComicSource(
             key: ValueKey(source.key),
@@ -157,6 +166,76 @@ class _BodyState extends State<_Body> {
         SliverPadding(padding: EdgeInsets.only(bottom: context.padding.bottom)),
       ],
     );
+  }
+
+  Future<void> _reorderSources() async {
+    final sources = ComicSource.all().toList();
+    final order = await showDialog<List<String>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, change) => AlertDialog(
+          title: Text('Reorder comic sources'.tl),
+          content: SizedBox(
+            width: 400,
+            height: 360,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextButton.icon(
+                  icon: const Icon(Icons.sort_by_alpha),
+                  label: Text('Sort by name'.tl),
+                  onPressed: () => change(
+                    () => sources.sort((a, b) {
+                      final names = a.name.toLowerCase().compareTo(
+                        b.name.toLowerCase(),
+                      );
+                      return names == 0 ? a.key.compareTo(b.key) : names;
+                    }),
+                  ),
+                ),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    itemCount: sources.length,
+                    buildDefaultDragHandles: false,
+                    onReorderItem: (from, to) => change(
+                      () => sources.insert(to, sources.removeAt(from)),
+                    ),
+                    itemBuilder: (context, index) => ListTile(
+                      key: ValueKey(sources[index].key),
+                      title: Text(sources[index].name),
+                      subtitle: Text(sources[index].key),
+                      trailing: ReorderableDragStartListener(
+                        index: index,
+                        child: Tooltip(
+                          message: 'Reorder'.tl,
+                          child: const Icon(Icons.drag_handle),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: dialogContext.pop, child: Text('Cancel'.tl)),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                sources.map((s) => s.key).toList(),
+              ),
+              child: Text('Save'.tl),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (order == null || !mounted) return;
+    try {
+      await ComicSourceManager().setOrder(order);
+    } catch (error) {
+      if (mounted) context.showMessage(message: error.toString());
+    }
   }
 
   void delete(ComicSource source) {
@@ -275,15 +354,22 @@ class _BodyState extends State<_Body> {
 }
 
 typedef _CatalogSource = ({
+  String libraryId,
   String subscription,
   String key,
   String name,
   String url,
   String details,
 });
+typedef _SourceBinding = ({String? library, String? url, String? fileName});
+
+String _sourceError(Object error) => error is AnyhowException
+    ? error.message.split('\n\nStack backtrace:').first
+    : error.toString();
 
 class _ComicSourceList extends StatefulWidget {
-  const _ComicSourceList();
+  const _ComicSourceList({this.sourceKey});
+  final String? sourceKey;
 
   @override
   State<_ComicSourceList> createState() => _ComicSourceListState();
@@ -291,7 +377,8 @@ class _ComicSourceList extends StatefulWidget {
 
 class _ComicSourceListState extends State<_ComicSourceList> {
   final _manager = ComicSourceManager();
-  late List<String> _urls;
+  late List<ComicSourceLibrary> _libraries;
+  List<String> get _urls => _libraries.map((library) => library.url).toList();
   final _expandedUrls = <String>{};
   final _catalogs = <String, List<_CatalogSource>>{};
   final _failedUrls = <String>{};
@@ -303,8 +390,8 @@ class _ComicSourceListState extends State<_ComicSourceList> {
   @override
   void initState() {
     super.initState();
-    _urls = _readUrls();
-    _expandedUrls.addAll(_urls.take(1));
+    _libraries = ComicSourceLibraryManager.enabled();
+    _expandedUrls.addAll(widget.sourceKey == null ? _urls.take(1) : _urls);
     appdata.settings.addListener(_syncUrls);
     _manager.addListener(_syncInstalled);
     for (final url in _urls) {
@@ -325,25 +412,39 @@ class _ComicSourceListState extends State<_ComicSourceList> {
   }
 
   void _syncUrls() {
-    final urls = _readUrls();
-    if (listEquals(_urls, urls)) return;
-    final previous = _urls.toSet();
-    final current = urls.toSet();
+    final libraries = ComicSourceLibraryManager.enabled();
+    if (listEquals(
+      [for (final l in _libraries) (l.id, l.name, l.url)],
+      [for (final l in libraries) (l.id, l.name, l.url)],
+    )) {
+      return;
+    }
+    final previous = {
+      for (final library in _libraries) (library.id, library.url),
+    };
+    final current = {
+      for (final library in libraries) (library.id, library.url),
+    };
     setState(() {
-      for (final url in previous.difference(current)) {
+      for (final (_, url) in previous.difference(current)) {
         _expandedUrls.remove(url);
         _loads.remove(url)?.cancel();
         _catalogs.remove(url);
         _failedUrls.remove(url);
       }
       _selected.removeWhere(
-        (_, source) => !current.contains(source.subscription),
+        (_, source) =>
+            !current.contains((source.libraryId, source.subscription)),
       );
-      if (_urls.isEmpty) _expandedUrls.addAll(urls.take(1));
-      _urls = urls;
+      if (widget.sourceKey != null) {
+        _expandedUrls.addAll(libraries.map((library) => library.url));
+      } else if (_libraries.isEmpty && libraries.isNotEmpty) {
+        _expandedUrls.add(libraries.first.url);
+      }
+      _libraries = libraries;
     });
-    for (final url in urls) {
-      if (!previous.contains(url)) _load(url);
+    for (final (_, url) in current.difference(previous)) {
+      _load(url);
     }
   }
 
@@ -354,6 +455,7 @@ class _ComicSourceListState extends State<_ComicSourceList> {
   }
 
   Future<void> _load(String url) async {
+    final library = _libraries.firstWhere((library) => library.url == url);
     _loads.remove(url)?.cancel();
     final cancellation = HttpCancellation();
     _loads[url] = cancellation;
@@ -368,13 +470,15 @@ class _ComicSourceListState extends State<_ComicSourceList> {
       setState(() {
         _catalogs[url] = [
           for (final entry in entries)
-            (
-              subscription: url,
-              key: entry['key'] as String,
-              name: entry['name'] as String,
-              url: entry['url'] as String,
-              details: [entry['version'], ?entry['description']].join('\n'),
-            ),
+            if (widget.sourceKey == null || entry['key'] == widget.sourceKey)
+              (
+                libraryId: library.id,
+                subscription: url,
+                key: entry['key'] as String,
+                name: entry['name'] as String,
+                url: entry['url'] as String,
+                details: [entry['version'], ?entry['description']].join('\n'),
+              ),
         ];
       });
     } catch (error, stack) {
@@ -407,16 +511,19 @@ class _ComicSourceListState extends State<_ComicSourceList> {
         if (!mounted || _cancelling) break;
         if (_manager.find(source.key) != null) continue;
         try {
-          await _manager.installUrl(source.url, cancellation);
+          await _manager.applyProvider(
+            source.libraryId,
+            source.key,
+            'install',
+            cancellation,
+            expectedUrl: source.url,
+          );
           added++;
           if (mounted) setState(() => _selected.remove(source.key));
         } catch (error, stack) {
           if (!mounted || _cancelling) break;
           Log.error('Add comic source', error, stack);
-          final message = error is AnyhowException
-              ? error.message.split('\n\nStack backtrace:').first
-              : error.toString();
-          failures.add('${source.name}\n$message');
+          failures.add('${source.name}\n${_sourceError(error)}');
         }
       }
     } finally {
@@ -450,7 +557,9 @@ class _ComicSourceListState extends State<_ComicSourceList> {
   Widget build(BuildContext context) {
     final busy = _installation != null;
     return PopUpWidgetScaffold(
-      title: "Comic Source list".tl,
+      title: widget.sourceKey == null
+          ? "Comic Source list".tl
+          : 'Select source provider'.tl,
       tailing: [
         IconButton(
           tooltip: 'Manage subscription URLs'.tl,
@@ -470,13 +579,21 @@ class _ComicSourceListState extends State<_ComicSourceList> {
           spacing: 12,
           children: [
             Text(
-              'No subscription URLs configured'.tl,
+              (ComicSourceLibraryManager.all().isEmpty
+                      ? 'No subscription URLs configured'
+                      : 'No enabled source libraries')
+                  .tl,
               textAlign: TextAlign.center,
             ),
             FilledButton.tonalIcon(
               onPressed: _openSubscriptions,
               icon: const Icon(Icons.add),
-              label: Text('Add subscription URL'.tl),
+              label: Text(
+                (ComicSourceLibraryManager.all().isEmpty
+                        ? 'Add subscription URL'
+                        : 'Manage subscription URLs')
+                    .tl,
+              ),
             ),
           ],
         ).paddingHorizontal(16),
@@ -493,14 +610,16 @@ class _ComicSourceListState extends State<_ComicSourceList> {
             ],
           ),
         ),
-        const Divider(height: 1),
-        SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: _buildActions(installed),
+        if (widget.sourceKey == null || _installation != null) ...[
+          const Divider(height: 1),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: _buildActions(installed),
+            ),
           ),
-        ),
+        ],
       ],
     );
   }
@@ -609,10 +728,12 @@ class _ComicSourceListState extends State<_ComicSourceList> {
         child: ListTile(
           contentPadding: const EdgeInsetsDirectional.fromSTEB(14, 6, 10, 6),
           leading: Icon(Icons.link, color: context.colorScheme.primary),
-          title: Tooltip(
-            message: url,
-            child: Text(url, maxLines: 2, overflow: TextOverflow.ellipsis),
+          title: Text(
+            _libraries.firstWhere((library) => library.url == url).name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
+          subtitle: Text(url, maxLines: 2, overflow: TextOverflow.ellipsis),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -664,7 +785,14 @@ class _ComicSourceListState extends State<_ComicSourceList> {
     }
     if (entries.isEmpty) {
       return SliverToBoxAdapter(
-        child: ListTile(title: Text('No sources found'.tl)),
+        child: ListTile(
+          title: Text(
+            (widget.sourceKey == null
+                    ? 'No sources found'
+                    : 'No matching source in this library')
+                .tl,
+          ),
+        ),
       );
     }
     return SliverList.builder(
@@ -676,14 +804,68 @@ class _ComicSourceListState extends State<_ComicSourceList> {
     );
   }
 
+  _SourceBinding _binding(String key) {
+    final record = appdata.settings['comicSourceProvenance']?[key];
+    return (
+      library: ComicSourceLibraryManager.originFor(key)?.id,
+      url: record?['sourceUrl'] as String?,
+      fileName: record?['sourceFileName'] as String?,
+    );
+  }
+
+  bool _isBoundEntry(_CatalogSource source, _SourceBinding binding) {
+    if (binding.library != source.libraryId) return false;
+    final offers = (_catalogs[source.subscription] ?? const <_CatalogSource>[])
+        .where((entry) => entry.key == source.key);
+    if (binding.url != null &&
+        offers.any((entry) => entry.url == binding.url)) {
+      return source.url == binding.url;
+    }
+    bool matchesFile(String url) {
+      if (binding.fileName == null) return true;
+      final uri = Uri.parse(url);
+      // Older clients stored either the decoded filename or the URL path segment.
+      return uri.pathSegments.lastOrNull == binding.fileName ||
+          uri.path.split('/').last == binding.fileName;
+    }
+
+    final matches = {
+      for (final entry in offers)
+        if (matchesFile(entry.url)) entry.url,
+    };
+    return matches.length == 1 && matches.contains(source.url);
+  }
+
   Widget _buildEntry(_CatalogSource source, Set<String> installed) {
     final title = Text(source.name);
     final subtitle = Text(source.details);
     if (installed.contains(source.key)) {
+      final binding = _binding(source.key);
+      final bound = _isBoundEntry(source, binding);
+      final action = binding.library == null
+          ? 'Bind source'
+          : 'Switch provider';
       return ListTile(
         title: title,
         subtitle: subtitle,
-        trailing: Tooltip(message: 'Added'.tl, child: const Icon(Icons.check)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Tooltip(message: 'Added'.tl, child: const Icon(Icons.check)),
+            if (!bound)
+              TextButton(
+                onPressed: _installation == null
+                    ? () => _chooseProvider(source)
+                    : null,
+                child: Text(action.tl),
+              )
+            else
+              Text(
+                'Bound provider'.tl,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+          ],
+        ),
       );
     }
     return CheckboxListTile(
@@ -701,12 +883,59 @@ class _ComicSourceListState extends State<_ComicSourceList> {
             }),
     );
   }
-}
 
-List<String> _readUrls() =>
-    (appdata.settings['comicSourceListUrls'] as List? ?? [])
-        .whereType<String>()
-        .toList();
+  Future<void> _chooseProvider(_CatalogSource source) async {
+    final previous = _binding(source.key);
+    final library = ComicSourceLibraryManager.find(source.libraryId);
+    if (library == null || _isBoundEntry(source, previous)) return;
+    final switching = previous.library != null;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text((switching ? 'Switch provider' : 'Bind source').tl),
+        content: Text(
+          (switching
+                  ? 'Replace the installed script with the version from @name?'
+                  : 'Use @name for future updates to this source?')
+              .tlParams({'name': library.name}),
+        ),
+        actions: [
+          TextButton(onPressed: context.pop, child: Text('Cancel'.tl)),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text('Confirm'.tl),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _installation != null) return;
+    if (_binding(source.key) != previous) {
+      return;
+    }
+    final token = HttpCancellation();
+    setState(() {
+      _installation = token;
+      _cancelling = false;
+    });
+    try {
+      await _manager.applyProvider(
+        source.libraryId,
+        source.key,
+        switching ? 'switch' : 'bind',
+        token,
+        expectedUrl: source.url,
+      );
+      if (mounted) context.showMessage(message: 'Source bound'.tl);
+    } catch (error) {
+      if (mounted && !_cancelling) {
+        context.showMessage(message: _sourceError(error));
+      }
+    } finally {
+      if (mounted) setState(() => _installation = null);
+      token.dispose();
+    }
+  }
+}
 
 bool _isHttpUrl(String url) {
   final uri = Uri.tryParse(url);
@@ -725,12 +954,11 @@ class _SubscriptionUrls extends StatefulWidget {
 class _SubscriptionUrlsState extends State<_SubscriptionUrls> {
   bool _saving = false;
 
-  Future<bool> _save(VoidCallback edit) async {
+  Future<bool> _save(Future<void> Function() edit) async {
     if (_saving) return false;
     setState(() => _saving = true);
     try {
-      edit();
-      await appdata.saveData();
+      await edit();
       return true;
     } catch (error, stack) {
       Log.error('Save subscription URLs', error, stack);
@@ -740,13 +968,19 @@ class _SubscriptionUrlsState extends State<_SubscriptionUrls> {
     }
   }
 
-  Future<void> _openAddSheet() async {
+  Future<void> _openEditor([ComicSourceLibrary? library]) async {
     final navigator = Navigator.of(context, rootNavigator: true);
-    final sheet = _AddSubscriptionUrlSheet(
-      onAdd: (url) => _save(() {
-        // A failed save can leave the URL in the settings preview.
-        if (!_readUrls().contains(url)) {
-          appdata.settings.addComicSourceListUrl(url);
+    final sheet = _EditSubscriptionSheet(
+      library: library,
+      onSave: (name, url) => _save(() async {
+        if (library == null) {
+          await ComicSourceLibraryManager.add(name, url);
+        } else {
+          await ComicSourceLibraryManager.edit(
+            library.id,
+            name: name,
+            url: url,
+          );
         }
       }),
     );
@@ -766,11 +1000,8 @@ class _SubscriptionUrlsState extends State<_SubscriptionUrls> {
     }
   }
 
-  Future<void> _removeUrl(String url) async {
-    final removed = await _save(
-      () => appdata.settings.removeComicSourceListUrl(url),
-    );
-    if (!removed && mounted) {
+  Future<void> _apply(Future<void> Function() edit) async {
+    if (!await _save(edit) && mounted) {
       context.showMessage(message: 'Unable to save subscription URLs'.tl);
     }
   }
@@ -783,14 +1014,14 @@ class _SubscriptionUrlsState extends State<_SubscriptionUrls> {
         prism.IconButton(
           tooltip: 'Add subscription URL'.tl,
           icon: const Icon(Icons.add_circle_outline),
-          onPressed: _saving ? null : _openAddSheet,
+          onPressed: _saving ? null : () => _openEditor(),
         ),
       ],
       body: ListenableBuilder(
         listenable: appdata.settings,
         builder: (context, _) {
-          final urls = _readUrls();
-          if (urls.isEmpty) {
+          final libraries = ComicSourceLibraryManager.all();
+          if (libraries.isEmpty) {
             return Center(
               child: Text(
                 'No subscription URLs configured'.tl,
@@ -798,20 +1029,22 @@ class _SubscriptionUrlsState extends State<_SubscriptionUrls> {
               ).paddingHorizontal(16),
             );
           }
-          return ListView.separated(
+          return ReorderableListView.builder(
             padding: EdgeInsets.fromLTRB(
               16,
               12,
               16,
               16 + context.padding.bottom,
             ),
-            itemCount: urls.length,
-            separatorBuilder: (_, _) => const SizedBox(height: 10),
+            itemCount: libraries.length,
+            buildDefaultDragHandles: false,
+            onReorderItem: (from, to) =>
+                _apply(() => ComicSourceLibraryManager.reorder(from, to)),
             itemBuilder: (context, index) {
-              final url = urls[index];
+              final library = libraries[index];
               return Card(
-                key: ValueKey(url),
-                margin: EdgeInsets.zero,
+                key: ValueKey(library.id),
+                margin: const EdgeInsets.only(bottom: 10),
                 shape: prism.AppShape.lg,
                 child: ListTile(
                   contentPadding: const EdgeInsetsDirectional.fromSTEB(
@@ -820,12 +1053,59 @@ class _SubscriptionUrlsState extends State<_SubscriptionUrls> {
                     8,
                     8,
                   ),
-                  leading: Icon(Icons.link, color: context.colorScheme.primary),
-                  title: SelectableText(url),
-                  trailing: IconButton(
-                    tooltip: 'Remove'.tl,
-                    onPressed: _saving ? null : () => _removeUrl(url),
-                    icon: const Icon(Icons.delete_outline),
+                  leading: ReorderableDragStartListener(
+                    index: index,
+                    enabled: !_saving,
+                    child: Tooltip(
+                      message: 'Reorder'.tl,
+                      child: const Icon(Icons.drag_handle),
+                    ),
+                  ),
+                  title: Text(library.name),
+                  subtitle: Text(
+                    library.url,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: _saving ? null : () => _openEditor(library),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Tooltip(
+                        message: 'Enable library'.tl,
+                        child: prism.Switch(
+                          value: library.enabled,
+                          onChanged: _saving
+                              ? null
+                              : (value) => _apply(
+                                  () => ComicSourceLibraryManager.setEnabled(
+                                    library.id,
+                                    value,
+                                  ),
+                                ),
+                        ),
+                      ),
+                      PopupMenuButton<String>(
+                        enabled: !_saving,
+                        onSelected: (action) {
+                          if (action == 'edit') {
+                            _openEditor(library);
+                          } else {
+                            _apply(
+                              () =>
+                                  ComicSourceLibraryManager.remove(library.id),
+                            );
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          PopupMenuItem(value: 'edit', child: Text('Edit'.tl)),
+                          PopupMenuItem(
+                            value: 'remove',
+                            child: Text('Remove'.tl),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -837,18 +1117,19 @@ class _SubscriptionUrlsState extends State<_SubscriptionUrls> {
   }
 }
 
-class _AddSubscriptionUrlSheet extends StatefulWidget {
-  const _AddSubscriptionUrlSheet({required this.onAdd});
+class _EditSubscriptionSheet extends StatefulWidget {
+  const _EditSubscriptionSheet({this.library, required this.onSave});
 
-  final Future<bool> Function(String url) onAdd;
+  final ComicSourceLibrary? library;
+  final Future<bool> Function(String name, String url) onSave;
 
   @override
-  State<_AddSubscriptionUrlSheet> createState() =>
-      _AddSubscriptionUrlSheetState();
+  State<_EditSubscriptionSheet> createState() => _EditSubscriptionSheetState();
 }
 
-class _AddSubscriptionUrlSheetState extends State<_AddSubscriptionUrlSheet> {
-  final _controller = TextEditingController();
+class _EditSubscriptionSheetState extends State<_EditSubscriptionSheet> {
+  late final _controller = TextEditingController(text: widget.library?.url);
+  late final _name = TextEditingController(text: widget.library?.name);
   String? _inputError;
   String? _failedUrl;
   bool _submitting = false;
@@ -856,6 +1137,7 @@ class _AddSubscriptionUrlSheetState extends State<_AddSubscriptionUrlSheet> {
   @override
   void dispose() {
     _controller.dispose();
+    _name.dispose();
     super.dispose();
   }
 
@@ -866,7 +1148,10 @@ class _AddSubscriptionUrlSheetState extends State<_AddSubscriptionUrlSheet> {
       setState(() => _inputError = 'Invalid URL');
       return;
     }
-    if (url != _failedUrl && _readUrls().contains(url)) {
+    if (url != _failedUrl &&
+        ComicSourceLibraryManager.all().any(
+          (library) => library.url == url && library.id != widget.library?.id,
+        )) {
       setState(() => _inputError = 'This URL is already added');
       return;
     }
@@ -874,7 +1159,7 @@ class _AddSubscriptionUrlSheetState extends State<_AddSubscriptionUrlSheet> {
       _submitting = true;
       _inputError = null;
     });
-    final saved = await widget.onAdd(url);
+    final saved = await widget.onSave(_name.text.trim(), url);
     if (!mounted) return;
     if (saved && ModalRoute.of(context)?.isCurrent == true) {
       Navigator.of(context).pop();
@@ -900,8 +1185,17 @@ class _AddSubscriptionUrlSheetState extends State<_AddSubscriptionUrlSheet> {
             spacing: 12,
             children: [
               Text(
-                'Add subscription URL'.tl,
+                (widget.library == null
+                        ? 'Add subscription URL'
+                        : 'Edit source library')
+                    .tl,
                 style: Theme.of(context).textTheme.titleLarge,
+              ),
+              TextField(
+                controller: _name,
+                readOnly: _submitting,
+                textInputAction: TextInputAction.next,
+                decoration: InputDecoration(labelText: 'Name'.tl),
               ),
               TextField(
                 controller: _controller,
@@ -935,7 +1229,7 @@ class _AddSubscriptionUrlSheetState extends State<_AddSubscriptionUrlSheet> {
                   ),
                   FilledButton(
                     onPressed: _submitting ? null : _submit,
-                    child: Text('Add'.tl),
+                    child: Text((widget.library == null ? 'Add' : 'Save').tl),
                   ),
                 ],
               ),
@@ -1056,17 +1350,15 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
     } else if (count == 0) {
       context.showMessage(message: "No updates".tl);
     } else {
-      showUpdateDialog();
+      await showUpdateDialog();
     }
-    setState(() {
-      isLoading = false;
-    });
+    if (mounted) setState(() => isLoading = false);
   }
 
-  void showUpdateDialog() async {
+  Future<void> showUpdateDialog() async {
     var text = ComicSourceManager().availableUpdates.entries
         .map((e) {
-          return "${ComicSource.find(e.key)!.name}: ${e.value}";
+          return "${ComicSource.find(e.key)?.name ?? e.key}: ${e.value}";
         })
         .join("\n");
     bool doUpdate = false;
@@ -1102,17 +1394,16 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
           cancellation.cancel();
         },
       );
-      int current = 0;
-      int total = ComicSourceManager().availableUpdates.length;
       try {
-        var shouldUpdate = ComicSourceManager().availableUpdates.keys.toList();
-        for (var key in shouldUpdate) {
-          var source = ComicSource.find(key)!;
-          if (cancelled) break;
-          await ComicSourcePage.update(source, false, cancellation);
-          current++;
-          loadingController.setProgress(current / total);
-        }
+        await SourceUpdateService.instance.run(
+          cancellation: cancellation,
+          isCancelled: () => cancelled || !mounted,
+          onProgress: (completed, total) {
+            if (mounted && !cancelled && total > 0) {
+              loadingController.setProgress(completed / total);
+            }
+          },
+        );
       } catch (e) {
         if (mounted && !cancelled) context.showMessage(message: e.toString());
       } finally {
@@ -1135,6 +1426,83 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
             )
           : const Icon(Icons.update),
       onPressed: isLoading ? null : check,
+    );
+  }
+}
+
+class _SourceUpdateSettings extends StatelessWidget {
+  const _SourceUpdateSettings();
+
+  @override
+  Widget build(BuildContext context) {
+    final service = SourceUpdateService.instance;
+    return ListenableBuilder(
+      listenable: Listenable.merge([service, appdata.settings]),
+      builder: (context, _) {
+        final result = service.lastResult;
+        final errors =
+            (result?['errors'] as List?)?.whereType<String>().toList() ?? [];
+        return Column(
+          children: [
+            SwitchListTile(
+              title: Text('Automatically update comic sources'.tl),
+              subtitle: Text(
+                'Only update sources from their bound libraries'.tl,
+              ),
+              value: appdata.settings['autoUpdateComicSources'] == true,
+              onChanged: (value) async {
+                try {
+                  appdata.settings['autoUpdateComicSources'] = value;
+                  await appdata.saveData();
+                  if (value) await service.checkWhenDue(force: true);
+                } catch (error) {
+                  if (context.mounted) {
+                    context.showMessage(message: error.toString());
+                  }
+                }
+              },
+            ),
+            if (result != null)
+              ListTile(
+                leading: Icon(
+                  errors.isNotEmpty ? Icons.error_outline : Icons.update,
+                ),
+                title: Text(
+                  result['stage'] == 'update'
+                      ? 'Updated @done of @total sources'.tlParams({
+                          'done': result['succeeded'],
+                          'total': result['total'],
+                        })
+                      : '@n updates available'.tlParams({
+                          'n': result['available'],
+                        }),
+                ),
+                subtitle: result['cancelled'] == true
+                    ? Text('Cancelled'.tl)
+                    : null,
+                trailing: errors.isEmpty
+                    ? null
+                    : const Icon(Icons.chevron_right),
+                onTap: errors.isEmpty
+                    ? null
+                    : () => showDialog<void>(
+                        context: context,
+                        builder: (context) => AlertDialog(
+                          title: Text('Source update errors'.tl),
+                          scrollable: true,
+                          content: SelectableText(errors.join('\n\n')),
+                          actions: [
+                            TextButton(
+                              onPressed: context.pop,
+                              child: Text('OK'.tl),
+                            ),
+                          ],
+                        ),
+                      ),
+              ),
+          ],
+        );
+      },
     );
   }
 }
@@ -1215,6 +1583,7 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
   Widget build(BuildContext context) {
     var newVersion = ComicSourceManager().availableUpdates[source.key];
     bool hasUpdate = newVersion != null;
+    final provider = ComicSourceLibraryManager.originFor(source.key);
 
     return SliverMainAxisGroup(
       slivers: [
@@ -1223,7 +1592,14 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
           child: ListTile(
             title: Row(
               children: [
-                Text(source.name, style: ts.s18),
+                Flexible(
+                  child: Text(
+                    source.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: ts.s18,
+                  ),
+                ),
                 const SizedBox(width: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -1258,6 +1634,22 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
                     ),
                   ).paddingLeft(4),
               ],
+            ),
+            subtitle: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                icon: const Icon(Icons.link, size: 16),
+                label: Text(
+                  provider?.name ?? 'Bind source'.tl,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onPressed: () => showPopUpWidget(
+                  context,
+                  _ComicSourceList(sourceKey: source.key),
+                ),
+              ),
             ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
@@ -1344,10 +1736,8 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
           if (error != null) context.showMessage(message: error);
         },
       );
-      Widget actions(Widget control) => Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [resetButton, control],
-      );
+      Widget actions(Widget control) =>
+          Row(mainAxisSize: MainAxisSize.min, children: [resetButton, control]);
 
       switch (setting['type']) {
         case 'select':

@@ -5,6 +5,7 @@ globalThis.__sources = {
     active: new Map(),
     blocked: new Set(),
     generations: new Map(),
+    pendingChanges: new Map(),
     next: 1,
     snapshot() { return Object.keys(ComicSource.sources).map(key => this.codes.get(key)).filter(code => typeof code === 'string'); },
     newer(a, b) {
@@ -343,17 +344,49 @@ globalThis.__sources = {
             }
         }
     },
-    activate(token) {
+    activate(token, remember = true) {
         const candidate = this.prepared.get(token);
         if (!candidate)
             throw Error('Missing prepared source');
         const { source, code, generation, metadata } = candidate;
         Object.defineProperty(ComicSource.sources, metadata.key, { value: source, writable: true, configurable: true, enumerable: true });
-        __venera.rememberSettings(metadata.key);
+        if (remember) __venera.rememberSettings(metadata.key);
         this.generations.set(metadata.key, generation);
         this.codes.set(metadata.key, code);
         this.prepared.delete(token);
         return metadata;
+    },
+    // Keep the old registration and callback generation alive until Rust commits
+    // the script and binding. The manager blocks calls to this key meanwhile.
+    beginChange(key, token) {
+        const previous = Object.getOwnPropertyDescriptor(ComicSource.sources, key);
+        const generation = this.generations.get(key), code = this.codes.get(key);
+        this.pendingChanges.set(key, () => {
+            if (previous) {
+                Object.defineProperty(ComicSource.sources, key, previous);
+                this.generations.set(key, generation);
+                this.codes.set(key, code);
+            } else {
+                this.remove(key, false);
+            }
+        });
+        try {
+            return token == null ? this.remove(key, false) : this.activate(token, false);
+        } catch (error) {
+            this.finishChange(key, false);
+            throw error;
+        }
+    },
+    finishChange(key, success) {
+        const rollback = this.pendingChanges.get(key);
+        this.pendingChanges.delete(key);
+        if (success) {
+            __venera.forgetSettings(key);
+            if (Object.prototype.hasOwnProperty.call(ComicSource.sources, key))
+                __venera.rememberSettings(key);
+        } else if (rollback) {
+            rollback();
+        }
     },
     activateAll(tokens, removed) {
         for (const token of tokens)
@@ -382,9 +415,9 @@ globalThis.__sources = {
         }
         return this.activate(metadata.token);
     },
-    remove(key) {
+    remove(key, forget = true) {
         delete ComicSource.sources[key];
-        __venera.forgetSettings(key);
+        if (forget) __venera.forgetSettings(key);
         this.codes.delete(key);
         this.generations.delete(key);
     },

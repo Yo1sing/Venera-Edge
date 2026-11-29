@@ -10,8 +10,8 @@ import 'package:venera_edge/foundation/cache_manager.dart';
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
 import 'package:venera_edge/foundation/js_engine.dart';
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/foundation/source_update_service.dart';
 import 'package:venera_edge/network/cookie_jar.dart';
-import 'package:venera_edge/pages/comic_source_page.dart';
 import 'package:venera_edge/pages/follow_updates_page.dart';
 import 'package:venera_edge/pages/settings/settings_page.dart';
 import 'package:venera_edge/utils/app_links.dart';
@@ -83,7 +83,6 @@ Future<void> _checkAppUpdates() async {
   }
   appdata.setImplicitData('lastCheckUpdate', now);
   appdata.writeImplicitData();
-  ComicSourcePage.checkComicSourceUpdate();
   if (appdata.settings['checkUpdateOnStart']) {
     await checkUpdateUi(false, true);
   }
@@ -91,5 +90,6 @@ Future<void> _checkAppUpdates() async {
 
 void checkUpdates() {
   _checkAppUpdates();
+  unawaited(SourceUpdateService.instance.checkWhenDue(startup: true));
   FollowUpdatesService.initChecker();
 }

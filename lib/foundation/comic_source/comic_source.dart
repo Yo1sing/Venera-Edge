@@ -14,6 +14,7 @@ import 'package:venera_edge/foundation/source_data.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/comic_type.dart';
+import 'package:venera_edge/foundation/comic_source/source_library.dart';
 import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/foundation/res.dart';
 import 'package:venera_edge/pages/category_comics_page.dart';
@@ -45,7 +46,30 @@ class ComicSourceManager with ChangeNotifier, Init {
 
   factory ComicSourceManager() => _instance ??= ComicSourceManager._create();
 
-  List<ComicSource> all() => List.from(_sources);
+  List<ComicSource> all() {
+    if (_sources.length < 2) return List.of(_sources);
+    final remaining = {for (final source in _sources) source.key: source};
+    final order = appdata.settings['comicSourceOrder'] as List? ?? const [];
+    return [
+      for (final key in order)
+        if (remaining.remove(key) case final source?) source,
+      ...remaining.values,
+    ];
+  }
+
+  Future<void> setOrder(List<String> keys) async {
+    final installed = all().map((source) => source.key).toSet();
+    appdata.settings['comicSourceOrder'] = [
+      for (final key in keys)
+        if (installed.remove(key)) key,
+      ...installed,
+    ];
+    try {
+      await appdata.saveData();
+    } finally {
+      notifyListeners();
+    }
+  }
 
   ComicSource? find(String key) =>
       _sources.firstWhereOrNull((element) => element.key == key);
@@ -101,7 +125,7 @@ class ComicSourceManager with ChangeNotifier, Init {
       _sources
         ..clear()
         ..addAll(sources);
-      _availableUpdates = Map<String, String>.from(snapshot['updates']);
+      _readUpdates(snapshot);
       final pages =
           jsonDecode(
                 _backend.reconcilePages(
@@ -120,6 +144,7 @@ class ComicSourceManager with ChangeNotifier, Init {
 
   Future<void> _apply(Future<String> operation, {bool added = false}) async {
     final metadata = jsonDecode(await operation);
+    await appdata.reloadSourceSettings();
     await _refresh(added: added ? metadata['key'] : null);
     await appdata.saveData(false);
     DataSync().onDataChanged();
@@ -142,6 +167,23 @@ class ComicSourceManager with ChangeNotifier, Init {
   Future<void> update(String key, HttpCancellation cancellation) =>
       _apply(_backend.update(key: key, cancellation: cancellation));
 
+  Future<void> applyProvider(
+    String libraryId,
+    String key,
+    String mode,
+    HttpCancellation cancellation, {
+    String? expectedUrl,
+  }) => _apply(
+    _backend.applyProvider(
+      libraryId: libraryId,
+      key: key,
+      mode: mode,
+      expectedUrl: expectedUrl,
+      cancellation: cancellation,
+    ),
+    added: mode == 'install',
+  );
+
   Future<void> save(String key, String code, HttpCancellation cancellation) =>
       _apply(_backend.save(key: key, code: code, cancellation: cancellation));
 
@@ -158,6 +200,7 @@ class ComicSourceManager with ChangeNotifier, Init {
 
   Future<void> remove(String key, HttpCancellation cancellation) async {
     await _backend.remove(key: key, cancellation: cancellation);
+    await appdata.reloadSourceSettings();
     await _refresh();
     await appdata.saveData(false);
     DataSync().onDataChanged();
@@ -173,21 +216,70 @@ class ComicSourceManager with ChangeNotifier, Init {
     List<String> urls,
     HttpCancellation cancellation,
   ) async {
-    _availableUpdates = Map<String, String>.from(
-      jsonDecode(
-        await _backend.checkUpdates(urls: urls, cancellation: cancellation),
-      ),
-    );
+    await _backend.checkUpdates(urls: urls, cancellation: cancellation);
+    _readUpdates(jsonDecode(_backend.snapshot()));
     notifyListeners();
     return _availableUpdates.length;
+  }
+
+  Future<int> checkBoundUpdates(HttpCancellation cancellation) async {
+    try {
+      await appdata.flushSaves();
+      await _backend.checkBoundUpdates(cancellation: cancellation);
+      _readUpdates(jsonDecode(_backend.snapshot()));
+      return availableUpdates.length;
+    } catch (_) {
+      _availableUpdates.clear();
+      _updateLibraries.clear();
+      rethrow;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  void _readUpdates(Map<String, dynamic> snapshot) {
+    _availableUpdates = Map<String, String>.from(snapshot['updates']);
+    _updateLibraries = Map<String, String>.from(snapshot['updateLibraries']);
+    _checkedCatalogUrls = _enabledCatalogUrls;
+    _checkedOrigins = {
+      for (final key in _updateLibraries.keys)
+        key: snapshot['provenance'][key]?['originId'] as String?,
+    };
+    _checkErrors = List<String>.unmodifiable(snapshot['checkErrors']);
   }
 
   bool get isEmpty => _sources.isEmpty;
 
   /// Key is the source key, value is the version.
   Map<String, String> _availableUpdates = {};
+  Map<String, String> _updateLibraries = {};
+  Map<String, String> _checkedCatalogUrls = {};
+  Map<String, String?> _checkedOrigins = {};
+  List<String> _checkErrors = const [];
+  List<String> get checkErrors => _checkErrors;
 
-  Map<String, String> get availableUpdates => Map.from(_availableUpdates);
+  Map<String, String> get _enabledCatalogUrls => {
+    for (final library in ComicSourceLibraryManager.enabled())
+      library.id: library.url,
+  };
+
+  Map<String, String> get availableUpdates {
+    final updates = Map.of(_availableUpdates);
+    if (_updateLibraries.isEmpty) return updates;
+    final enabled = _enabledCatalogUrls;
+    updates.removeWhere((key, _) {
+      final id = _updateLibraries[key];
+      if (id == null) return false;
+      return !enabled.containsKey(id) ||
+          enabled[id] != _checkedCatalogUrls[id] ||
+          providerFor(key) != _checkedOrigins[key];
+    });
+    return updates;
+  }
+
+  String? updateLibraryFor(String key) => _updateLibraries[key];
+
+  String? providerFor(String key) => ComicSourceLibraryManager.originFor(key)?.id;
 
   void notifyStateChange() {
     notifyListeners();

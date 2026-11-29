@@ -105,7 +105,7 @@ impl LocalState {
                 })
                 .collect::<Result<_>>()?;
             Ok(Self {
-                files: local_files(root)?,
+                files: local_files(root, |_| true)?,
                 databases,
                 revision: crate::settings::load(directory)?["settings"]["dataVersion"].as_i64(),
             })
@@ -117,7 +117,7 @@ impl LocalState {
     }
 
     fn unchanged(&self, root: &Path) -> Result<bool> {
-        if local_files(root)? != self.files {
+        if local_files(root, |_| true)? != self.files {
             return Ok(false);
         }
         for (name, version) in &self.databases {
@@ -140,7 +140,10 @@ impl LocalState {
     }
 }
 
-fn local_files(root: &Path) -> Result<std::collections::BTreeMap<std::path::PathBuf, [u8; 32]>> {
+fn local_files(
+    root: &Path,
+    include: impl Fn(&Path) -> bool,
+) -> Result<std::collections::BTreeMap<std::path::PathBuf, [u8; 32]>> {
     use sha2::{Digest, Sha256};
     let mut files = std::collections::BTreeMap::new();
     let mut paths = vec![root.join("appdata.json")];
@@ -156,10 +159,13 @@ fn local_files(root: &Path) -> Result<std::collections::BTreeMap<std::path::Path
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    for path in paths {
+    for path in paths.into_iter().filter(|p| include(p)) {
         match fs::read(&path) {
             Ok(bytes) => {
-                files.insert(path, Sha256::digest(bytes).into());
+                files.insert(
+                    path.strip_prefix(root)?.to_owned(),
+                    Sha256::digest(bytes).into(),
+                );
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
@@ -256,12 +262,27 @@ impl Prepared {
                 );
             }
             let mut current = crate::settings::load(directory)?;
+            let source_script = |p: &Path| p.extension().is_some_and(|ext| ext == "js");
+            let changed_scripts = names.iter().any(|name| name == "comic_source")
+                && current["settings"]["comicSourceProvenance"]
+                    .as_object()
+                    .is_some_and(|m| !m.is_empty())
+                && local_files(root, source_script)? != local_files(staging.path(), source_script)?;
+            if changed_scripts {
+                // The archived scripts replace the whole directory. A catalog
+                // filename can differ from the local filename, so old bindings
+                // cannot identify which replacement script they apply to.
+                // merge() below restores only provenance accepted from this archive.
+                current["settings"]["comicSourceProvenance"] = json!({});
+            }
             if let Some(data) = &self.data {
                 let revision = current["settings"]["dataVersion"].as_u64().unwrap_or(0);
                 current = crate::settings::merge(current, data.clone())?;
                 if current["settings"]["dataVersion"].as_u64().unwrap_or(0) < revision {
                     current["settings"]["dataVersion"] = revision.into();
                 }
+            }
+            if self.data.is_some() || changed_scripts {
                 crate::settings::save(
                     staging.path().to_str().context("Invalid backup path")?,
                     current.clone(),
@@ -325,6 +346,97 @@ impl Prepared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restored_scripts_only_use_provenance_from_the_same_archive() -> Result<()> {
+        let cache = tempfile::tempdir()?;
+        let local = tempfile::tempdir()?;
+        let local_dir = local.path().to_str().unwrap();
+        let local_script = local.path().join("comic_source/installed.js");
+        fs::create_dir(local.path().join("comic_source"))?;
+        let database = cache.path().join("history.db");
+        rusqlite::Connection::open(&database)?
+            .execute_batch("CREATE TABLE fixture (id INTEGER)")?;
+        let snapshot = |origin: &str| {
+            json!({
+                "settings": {
+                    "comicSourceLibraries": [
+                        {"id":"old","url":"https://old.example/catalog"},
+                        {"id":"new","url":"https://new.example/catalog"}
+                    ],
+                    "comicSourceProvenance": {"comic":{"originId":origin,"updateLibraryId":origin,
+                        "libraryIds":[origin],"sourceFileName":"remote.js"}}
+                }, "searchHistory":[]
+            })
+        };
+        let restore =
+            |metadata: Option<Value>, script: Option<&str>, exclusions: &str| -> Result<Value> {
+                let mut baseline = snapshot("old");
+                baseline["settings"]["disableSyncFields"] = json!(exclusions);
+                crate::settings::save(local_dir, baseline)?;
+                fs::write(&local_script, "original")?;
+                let path = cache.path().join("restore.venera");
+                crate::archives::write_zip(&path, |zip| {
+                    if let Some(data) = metadata {
+                        crate::archives::add_bytes(
+                            zip,
+                            "appdata.json",
+                            &serde_json::to_vec(&data)?,
+                            false,
+                        )?;
+                    }
+                    if let Some(code) = script {
+                        crate::archives::add_bytes(
+                            zip,
+                            "comic_source/installed.js",
+                            code.as_bytes(),
+                            false,
+                        )?;
+                    }
+                    crate::archives::add_file(zip, "history.db", &database)
+                })?;
+                prepare(path.to_str().unwrap(), cache.path().to_str().unwrap(), None)?
+                    .unwrap()
+                    .apply_checked(local_dir, None)?;
+                assert_eq!(
+                    fs::read_to_string(&local_script)?,
+                    script.unwrap_or("original")
+                );
+                Ok(
+                    crate::settings::load(local_dir)?["settings"]["comicSourceProvenance"]["comic"]
+                        ["originId"]
+                        .clone(),
+                )
+            };
+        let legacy = json!({"settings":{},"searchHistory":[]});
+        assert_eq!(restore(Some(legacy.clone()), None, "")?, "old");
+        assert_eq!(restore(Some(legacy.clone()), Some("original"), "")?, "old");
+        assert_eq!(restore(Some(legacy), Some("replacement"), "")?, Value::Null);
+        assert_eq!(restore(None, Some("replacement"), "")?, Value::Null);
+        assert_eq!(
+            restore(Some(snapshot("new")), Some("replacement"), "")?,
+            "new"
+        );
+        assert_eq!(
+            restore(
+                Some(snapshot("new")),
+                Some("replacement"),
+                "comicSourceLibraries"
+            )?,
+            Value::Null
+        );
+        let mut sender_excluded = snapshot("new");
+        sender_excluded["settings"]["disableSyncFields"] = json!("comicSourceProvenance");
+        assert_eq!(
+            restore(
+                Some(crate::settings::sync_snapshot(sender_excluded)),
+                Some("replacement"),
+                ""
+            )?,
+            Value::Null
+        );
+        Ok(())
+    }
 
     #[test]
     fn sync_archive_preserves_local_flash_overrides_when_either_device_opts_out() -> Result<()> {

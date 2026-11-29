@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/color.dart' as prism;
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/foundation/source_update_service.dart';
 import 'package:venera_edge/pages/auth_page.dart';
 import 'package:venera_edge/pages/main_page.dart';
 import 'package:venera_edge/utils/io.dart';
@@ -81,6 +82,7 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     appdata.settings['pureBlack'],
   );
   late (String, String, String, bool) _lastThemeSettings;
+  late final Timer _sourceUpdateTimer;
 
   void _updateTheme() {
     final current = _themeSettings;
@@ -97,11 +99,15 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     WidgetsBinding.instance.addObserver(this);
     checkUpdates();
+    _sourceUpdateTimer = Timer.periodic(const Duration(hours: 1), (_) {
+      unawaited(SourceUpdateService.instance.checkWhenDue());
+    });
     super.initState();
   }
 
   @override
   void dispose() {
+    _sourceUpdateTimer.cancel();
     WidgetsBinding.instance.removeObserver(this);
     appdata.settings.removeListener(_updateTheme);
     super.dispose();
@@ -113,6 +119,9 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(SourceUpdateService.instance.checkWhenDue());
+    }
     if (!App.isMobile || !appdata.settings['authorizationRequired']) {
       return;
     }

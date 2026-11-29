@@ -94,6 +94,11 @@ class Appdata with Init {
 
   void applyUploadRevision(int revision) => settings._applyRevision(revision);
 
+  Future<void> reloadSourceSettings() => _serialize(() async {
+    final data = jsonDecode(await backend.loadAppData(directory: App.dataPath));
+    _applyPending(data);
+  });
+
   void addSearchHistory(String keyword) => _editHistory(keyword, false);
   void removeSearchHistory(String keyword) => _editHistory(keyword, true);
   void clearSearchHistory() => _editHistory(null, true);
@@ -338,6 +343,13 @@ class Settings with ChangeNotifier {
 
   void removeComicSourceListUrl(String value) =>
       _change('comicSourceListUrls', {'action': 'remove', 'value': value});
+
+  Future<void> editSourceLibrary(Map<String, Object?> change) {
+    _app._edit([
+      {'scope': 'sourceLibrary', ...change},
+    ]);
+    return _app.saveData();
+  }
 
   void _change(String key, _Edit change) => _app._edit([
     {'scope': 'global', 'key': key, 'change': change},

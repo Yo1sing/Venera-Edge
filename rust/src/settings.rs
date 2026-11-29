@@ -51,7 +51,7 @@ pub fn load(directory: &str) -> Result<Value> {
 }
 
 fn excluded(settings: &Value) -> HashSet<String> {
-    settings["disableSyncFields"]
+    let mut fields: HashSet<_> = settings["disableSyncFields"]
         .as_str()
         .unwrap_or_default()
         .split(',')
@@ -59,7 +59,26 @@ fn excluded(settings: &Value) -> HashSet<String> {
         .filter(|s| !s.is_empty() && *s != "dataVersion")
         .chain(DEVICE_ONLY.iter().copied())
         .map(str::to_owned)
-        .collect()
+        .collect();
+    if [
+        "comicSourceLibraries",
+        "comicSourceListUrl",
+        "comicSourceListUrls",
+    ]
+    .iter()
+    .any(|key| fields.contains(*key))
+    {
+        fields.extend(
+            [
+                "comicSourceLibraries",
+                "comicSourceListUrl",
+                "comicSourceListUrls",
+                "comicSourceProvenance",
+            ]
+            .map(str::to_owned),
+        );
+    }
+    fields
 }
 
 pub fn save(directory: &str, data: Value) -> Result<()> {
@@ -67,6 +86,33 @@ pub fn save(directory: &str, data: Value) -> Result<()> {
         .lock()
         .map_err(|_| anyhow::anyhow!("settings lock poisoned"))?;
     save_locked(directory, data)
+}
+
+/// Keep source ownership and activation in the same settings-write transaction.
+/// The caller holds the storage guard across the (synchronous) script commit.
+pub(crate) fn with_source_settings<T>(
+    directory: &str,
+    edit: impl FnOnce(&mut Value) -> Result<()>,
+    commit: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let _guard = WRITES
+        .lock()
+        .map_err(|_| anyhow::anyhow!("settings lock poisoned"))?;
+    let mut previous = load(directory)?;
+    previous.as_object_mut().unwrap().remove("implicitData");
+    let mut next = previous.clone();
+    edit(&mut next["settings"])?;
+    if next == previous {
+        return commit();
+    }
+    match save_locked(directory, next).and_then(|_| commit()) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            save_locked(directory, previous)
+                .with_context(|| format!("Restoring source settings after {error}"))?;
+            Err(error)
+        }
+    }
 }
 
 fn save_locked(directory: &str, mut data: Value) -> Result<()> {
@@ -218,6 +264,22 @@ pub fn merge(mut current: Value, mut incoming: Value) -> Result<Value> {
             excluded.insert(PAGE_FLASH.to_owned());
         }
         remove_excluded_settings(incoming, &excluded);
+        if !incoming
+            .get("comicSourceLibraries")
+            .is_some_and(Value::is_array)
+            && (incoming
+                .get("comicSourceListUrls")
+                .is_some_and(Value::is_array)
+                || incoming
+                    .get("comicSourceListUrl")
+                    .is_some_and(Value::is_string))
+        {
+            let legacy = json!({"comicSourceListUrl":incoming.get("comicSourceListUrl"),
+                "comicSourceListUrls":incoming.get("comicSourceListUrls")});
+            let libraries =
+                crate::settings_edits::legacy_libraries(&legacy, &settings["comicSourceLibraries"]);
+            incoming.insert("comicSourceLibraries".into(), libraries);
+        }
         for (key, value) in incoming.iter() {
             if let Some(mut value) = crate::settings_edits::normalized_value(key, value) {
                 if READER_SCOPES.contains(&key.as_str()) {
