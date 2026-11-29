@@ -220,6 +220,26 @@ class Settings with ChangeNotifier {
 
   void reset(String key) => _change(key, {'action': 'reset'});
 
+  Set<String> get _excludedSyncFields => (_data['disableSyncFields'] as String)
+      .split(',')
+      .map((field) => field.trim())
+      .where((field) => field.isNotEmpty)
+      .toSet();
+
+  bool isSyncFieldDisabled(String key) => _excludedSyncFields.contains(key);
+
+  void setSyncFieldDisabled(String key, bool disabled) {
+    final fields = _excludedSyncFields;
+    final changed = disabled ? fields.add(key) : fields.remove(key);
+    if (changed) {
+      replaceValue(
+        'disableSyncFields',
+        previous: _data['disableSyncFields'],
+        value: fields.join(', '),
+      );
+    }
+  }
+
   void replaceValue(
     String key, {
     required Object? previous,

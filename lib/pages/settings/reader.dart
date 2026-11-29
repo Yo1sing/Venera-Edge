@@ -17,6 +17,8 @@ class ReaderSettings extends StatefulWidget {
 }
 
 class _ReaderSettingsState extends State<ReaderSettings> {
+  static const _whiteRefreshSettingKey = 'flashWhiteScreenOnPageTurn';
+
   dynamic _effective(String key) {
     final comic = widget.comicId;
     final source = widget.comicSource;
@@ -53,6 +55,9 @@ class _ReaderSettingsState extends State<ReaderSettings> {
     bool useDeviceSpecificSettings =
         !isEnabledSpecificSettings &&
         appdata.settings.isDeviceSpecificSettingsEnabled();
+
+    final scopedComic = isEnabledSpecificSettings ? comicId : null;
+    final scopedSource = isEnabledSpecificSettings ? sourceKey : null;
 
     return SmoothCustomScrollView(
       slivers: [
@@ -256,6 +261,126 @@ class _ReaderSettingsState extends State<ReaderSettings> {
             useDeviceSettings: useDeviceSpecificSettings,
           ),
         ),
+        SelectSetting(
+          title: 'Reader background'.tl,
+          settingKey: 'readerBackground',
+          optionTranslation: {
+            'theme': 'Theme'.tl,
+            'white': 'White'.tl,
+            'gray': 'Gray'.tl,
+            'black': 'Black'.tl,
+            'sepia': 'Sepia'.tl,
+          },
+          onChanged: () => widget.onChanged?.call('readerBackground'),
+          comicId: scopedComic,
+          comicSource: scopedSource,
+          useDeviceSettings: useDeviceSpecificSettings,
+        ).toSliver(),
+        _SwitchSetting(
+          title: 'Page margin'.tl,
+          subtitle:
+              'Continuous mode keeps pages connected; margins stay beside the reading area.'
+                  .tl,
+          settingKey: 'readerPageMarginEnabled',
+          onChanged: () {
+            setState(() {});
+            widget.onChanged?.call('readerPageMarginEnabled');
+          },
+          comicId: scopedComic,
+          comicSource: scopedSource,
+          useDeviceSettings: useDeviceSpecificSettings,
+        ).toSliver(),
+        SliverAnimatedVisibility(
+          visible: _effective('readerPageMarginEnabled') == true,
+          child: ReaderPageMarginSetting(
+            comicId: scopedComic,
+            comicSource: scopedSource,
+            useDeviceSettings: useDeviceSpecificSettings,
+            onChanged: () => widget.onChanged?.call('readerPageMarginPercent'),
+          ),
+        ),
+        SelectSetting(
+          title: 'Night mode'.tl,
+          settingKey: 'readerNightMode',
+          optionTranslation: {
+            'none': 'Off'.tl,
+            'warm': 'Warm'.tl,
+            'dark': 'Dark'.tl,
+            'red': 'Red'.tl,
+          },
+          onChanged: () {
+            setState(() {});
+            widget.onChanged?.call('readerNightMode');
+          },
+          comicId: scopedComic,
+          comicSource: scopedSource,
+          useDeviceSettings: useDeviceSpecificSettings,
+        ).toSliver(),
+        SliverAnimatedVisibility(
+          visible: _effective('readerNightMode') != 'none',
+          child: _SliderSetting(
+            title: 'Night mode intensity'.tl,
+            settingsIndex: 'readerNightModeIntensity',
+            interval: 0.05,
+            min: 0.0,
+            max: 0.8,
+            onChanged: () => widget.onChanged?.call('readerNightModeIntensity'),
+            comicId: scopedComic,
+            comicSource: scopedSource,
+            useDeviceSettings: useDeviceSpecificSettings,
+          ),
+        ),
+        _SwitchSetting(
+          title: "Flash white screen on page turn".tl,
+          subtitle: "Useful for reducing ghosting on e-ink screens.".tl,
+          settingKey: _whiteRefreshSettingKey,
+          onChanged: () {
+            widget.onChanged?.call(_whiteRefreshSettingKey);
+          },
+          comicId: scopedComic,
+          comicSource: scopedSource,
+          useDeviceSettings: useDeviceSpecificSettings,
+        ).toSliver(),
+        if (comicId == null)
+          SwitchListTile(
+            title: Text("Sync white flash setting with WebDAV".tl),
+            subtitle: Text(
+              "Turn off to keep this e-ink preference local to this device.".tl,
+            ),
+            value: !appdata.settings.isSyncFieldDisabled(_whiteRefreshSettingKey),
+            onChanged: (value) {
+              setState(() {
+                appdata.settings.setSyncFieldDisabled(_whiteRefreshSettingKey, !value);
+              });
+              appdata.saveData();
+            },
+          ).toSliver(),
+        if (App.isAndroid)
+          SliverMainAxisGroup(
+            slivers: [
+              SelectSetting(
+                title: "Reader screen orientation behavior".tl,
+                settingKey: ReaderOrientationBehavior.settingKey,
+                optionTranslation: {
+                  ReaderOrientationBehavior.keepAfterExit.name:
+                      "Keep rotation after leaving reader".tl,
+                  ReaderOrientationBehavior.sessionOnly.name:
+                      "Restore pre-rotation state after leaving reader".tl,
+                  ReaderOrientationBehavior.rememberGlobally.name:
+                      "Remember for all comics".tl,
+                  ReaderOrientationBehavior.rememberPerComic.name:
+                      "Remember separately for each comic".tl,
+                },
+                help:
+                    "Except for keeping rotation after exit, all modes restore the screen orientation from before entering the reader when leaving."
+                        .tl,
+                onChanged: () {
+                  widget.onChanged?.call(ReaderOrientationBehavior.settingKey);
+                },
+              ).toSliver(),
+              Divider().toSliver(),
+            ],
+          ),
         SliverAnimatedVisibility(
           visible: mode.startsWith('continuous'),
           child: _SliderSetting(
@@ -433,6 +558,144 @@ class _ReaderSettingsState extends State<ReaderSettings> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class ReaderPageMarginSetting extends StatefulWidget {
+  const ReaderPageMarginSetting({
+    super.key,
+    this.comicId,
+    this.comicSource,
+    required this.useDeviceSettings,
+    required this.onChanged,
+    this.compact = false,
+  });
+
+  final String? comicId;
+  final String? comicSource;
+  final bool useDeviceSettings;
+  final VoidCallback onChanged;
+  final bool compact;
+
+  @override
+  State<ReaderPageMarginSetting> createState() =>
+      _ReaderPageMarginSettingState();
+}
+
+class _ReaderPageMarginSettingState extends State<ReaderPageMarginSetting> {
+  static const settingKey = 'readerPageMarginPercent';
+
+  double get value {
+    final stored = widget.comicId != null
+        ? appdata.settings.getReaderSetting(
+            widget.comicId!,
+            widget.comicSource!,
+            settingKey,
+          )
+        : widget.useDeviceSettings
+        ? appdata.settings.getDeviceReaderSetting(settingKey)
+        : appdata.settings[settingKey];
+    return stored is num && stored.isFinite
+        ? stored.toDouble().clamp(0, 40)
+        : 19.3;
+  }
+
+  void change(double value) {
+    // Store tenths of a percent without slider floating-point noise.
+    value = (value * 10).round() / 10;
+    setState(() {
+      if (widget.comicId != null) {
+        appdata.settings.setReaderSetting(
+          widget.comicId!,
+          widget.comicSource!,
+          settingKey,
+          value,
+        );
+      } else if (widget.useDeviceSettings) {
+        appdata.settings.setDeviceReaderSetting(settingKey, value);
+      } else {
+        appdata.settings[settingKey] = value;
+      }
+    });
+    widget.onChanged();
+  }
+
+  Future<void> edit() async {
+    var input = value.toStringAsFixed(1);
+    String? error;
+    final result = await showDialog<double>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, updateDialog) {
+          void submit() {
+            final parsed = double.tryParse(input.replaceAll(',', '.'));
+            if (parsed == null ||
+                !parsed.isFinite ||
+                parsed < 0 ||
+                parsed > 40) {
+              updateDialog(() => error = 'Enter a percentage from 0 to 40.'.tl);
+              return;
+            }
+            Navigator.pop(context, parsed);
+          }
+
+          return AlertDialog(
+            title: Text('Page margin size'.tl),
+            content: TextFormField(
+              initialValue: input,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: InputDecoration(suffixText: '%', errorText: error),
+              onChanged: (value) => input = value,
+              onFieldSubmitted: (_) => submit(),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text('Cancel'.tl),
+              ),
+              TextButton(onPressed: submit, child: Text('Confirm'.tl)),
+            ],
+          );
+        },
+      ),
+    );
+    if (result != null && mounted) {
+      change(result);
+      await appdata.saveData();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final percent = value;
+    final slider = Slider(
+      value: percent,
+      min: 0,
+      max: 40,
+      label: '${percent.toStringAsFixed(1)}%',
+      onChanged: change,
+      onChangeEnd: (_) => appdata.saveData(),
+    );
+    final percentage = TextButton(
+      onPressed: edit,
+      child: Text('${percent.toStringAsFixed(1)}%'),
+    );
+    if (widget.compact) {
+      return Row(
+        children: [
+          Expanded(child: slider),
+          percentage,
+        ],
+      );
+    }
+    return ListTile(
+      title: Text('Page margin size'.tl),
+      trailing: percentage,
+      subtitle: slider,
     );
   }
 }

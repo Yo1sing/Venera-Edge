@@ -15,6 +15,26 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           .toOpacity(0.92);
 
   bool _isOpen = false;
+  bool _showPageMargin = false;
+  double get _bottomBarHeight => kBottomBarHeight + (_showPageMargin ? 56 : 0);
+
+  Timer? _flashTimer;
+
+  void flashOnPageTurn() {
+    final reader = context.reader;
+    if (!reader.mode.isGallery ||
+        appdata.settings.getReaderSetting(
+          reader.cid, reader.type.sourceKey, 'flashWhiteScreenOnPageTurn',
+        ) != true) {
+      return;
+    }
+    _flashTimer?.cancel();
+    setState(() {
+      _flashTimer = Timer(const Duration(milliseconds: 90), () {
+        if (mounted) setState(() => _flashTimer = null);
+      });
+    });
+  }
 
   static const kTopBarHeight = 56.0;
 
@@ -94,15 +114,31 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
         sliderFocus.nextFocus();
       }
     });
-    if (rotation != null) {
-      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
-    }
     super.initState();
     Future.delayed(const Duration(milliseconds: 200), addDragListener);
   }
 
+  ReaderOrientationSession? _orientation;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (App.isAndroid && _orientation == null) {
+      final reader = context.reader;
+      final session = _orientation = ReaderOrientationSession(
+        reader.type.sourceKey,
+        reader.cid,
+      );
+      unawaited(session.open().then((_) {
+        if (mounted) update();
+      }));
+    }
+  }
+
   @override
   void dispose() {
+    unawaited(_orientation?.close());
+    _flashTimer?.cancel();
     sliderFocus.dispose();
     super.dispose();
   }
@@ -122,8 +158,6 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     });
   }
 
-  bool? rotation;
-
   void update() {
     setState(() {});
   }
@@ -131,14 +165,21 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   @override
   Widget build(BuildContext context) {
     final isOnChapterCommentsPage = context.reader.isOnChapterCommentsPage;
+    final appearance = ReaderAppearance.of(context);
     return Stack(
       children: [
         Positioned.fill(
           child: AbsorbPointer(
             absorbing: context.reader.isPageAnimating,
-            child: widget.child,
+            child: ColoredBox(color: appearance.background, child: widget.child),
           ),
         ),
+        if (appearance.nightOverlay case final color?)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ColoredBox(key: const Key('reader-night-overlay'), color: color),
+            ),
+          ),
         if (appdata.settings['showPageNumberInReader'] == true && !isOnChapterCommentsPage)
           buildPageInfoText(),
         if (!isOnChapterCommentsPage)
@@ -161,11 +202,17 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           duration: const Duration(milliseconds: 180),
           bottom: _isOpen
               ? 0
-              : -(kBottomBarHeight + MediaQuery.of(context).padding.bottom),
+              : -(_bottomBarHeight + MediaQuery.of(context).padding.bottom),
           left: 0,
           right: 0,
           child: buildBottom(),
         ),
+        if (_flashTimer != null)
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: ColoredBox(key: Key('reader-page-flash'), color: Colors.white),
+            ),
+          ),
       ],
     );
   }
@@ -473,6 +520,13 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
         _shiftImageButton(reader, forward: false),
         _shiftImageButton(reader, forward: true),
       ],
+      IconButton(
+        key: const Key('reader-page-margin-button'),
+        tooltip: 'Page margin'.tl,
+        isSelected: _showPageMargin,
+        icon: const Icon(Icons.horizontal_distribute),
+        onPressed: () => setState(() => _showPageMargin = !_showPageMargin),
+      ),
       Tooltip(
         message: "Collect the image".tl,
         child: IconButton(
@@ -494,38 +548,14 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
         Tooltip(
           message: "Screen Rotation".tl,
           child: IconButton(
-            icon: () {
-              if (rotation == null) {
-                return const Icon(Icons.screen_rotation);
-              } else if (rotation == false) {
-                return const Icon(Icons.screen_lock_portrait);
-              } else {
-                return const Icon(Icons.screen_lock_landscape);
-              }
-            }.call(),
-            onPressed: () {
-              if (rotation == null) {
-                setState(() {
-                  rotation = false;
-                });
-                SystemChrome.setPreferredOrientations([
-                  DeviceOrientation.portraitUp,
-                  DeviceOrientation.portraitDown,
-                ]);
-              } else if (rotation == false) {
-                setState(() {
-                  rotation = true;
-                });
-                SystemChrome.setPreferredOrientations([
-                  DeviceOrientation.landscapeLeft,
-                  DeviceOrientation.landscapeRight,
-                ]);
-              } else {
-                setState(() {
-                  rotation = null;
-                });
-                SystemChrome.setPreferredOrientations(DeviceOrientation.values);
-              }
+            icon: Icon(switch (_orientation?.mode) {
+              ReaderOrientationMode.portrait => Icons.screen_lock_portrait,
+              ReaderOrientationMode.landscape => Icons.screen_lock_landscape,
+              _ => Icons.screen_rotation,
+            }),
+            onPressed: () async {
+              await _orientation?.rotate();
+              if (mounted) update();
             },
           ),
         ),
@@ -566,9 +596,10 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
     ];
 
     Widget child = SizedBox(
-      height: kBottomBarHeight,
+      height: _bottomBarHeight,
       child: Column(
         children: [
+          if (_showPageMargin) _buildPageMargin(),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -660,6 +691,56 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   }
 
   var sliderFocus = FocusNode();
+
+  Widget _buildPageMargin() {
+    final reader = context.reader;
+    final source = reader.type.sourceKey;
+    final specific = appdata.settings.isComicSpecificSettingsEnabled(reader.cid, source);
+    final device = !specific && appdata.settings.isDeviceSpecificSettingsEnabled();
+    final enabled = ReaderAppearance.of(context).margin != null;
+    void setEnabled(bool value) {
+      const key = 'readerPageMarginEnabled';
+      if (specific) {
+        appdata.settings.setReaderSetting(reader.cid, source, key, value);
+      } else if (device) {
+        appdata.settings.setDeviceReaderSetting(key, value);
+      } else {
+        appdata.settings[key] = value;
+      }
+    }
+    return SizedBox(
+      key: const Key('reader-page-margin-controls'),
+      height: 56,
+      child: Row(
+        children: [
+          const SizedBox(width: 16),
+          Tooltip(
+            message: 'Page margin'.tl,
+            child: Switch(
+              value: enabled,
+              onChanged: (value) {
+                setEnabled(value);
+                reader.update();
+                unawaited(appdata.saveData());
+              },
+            ),
+          ),
+          Expanded(
+            child: ReaderPageMarginSetting(
+              comicId: specific ? reader.cid : null,
+              comicSource: specific ? source : null,
+              useDeviceSettings: device,
+              compact: true,
+              onChanged: () {
+                if (!enabled) setEnabled(true);
+                reader.update();
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget buildSlider() {
     // Clamp page to maxPage (excluding chapter comments page)
@@ -781,6 +862,9 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           }
           if (key == "quickCollectImage") {
             addDragListener();
+          }
+          if (key == ReaderOrientationBehavior.settingKey) {
+            unawaited(_orientation?.changeBehavior());
           }
           if (key == "showChapterComments" || key == "showChapterCommentsAtEnd") {
             update();

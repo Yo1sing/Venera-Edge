@@ -1,7 +1,7 @@
 use crate::atomic_file::write_json as atomic_json;
 use anyhow::{ensure, Context, Result};
-use serde_json::{json, Value};
-use std::{fs, path::Path, sync::Mutex};
+use serde_json::{json, Map, Value};
+use std::{collections::HashSet, fs, path::Path, sync::Mutex};
 
 // Serializes writes within this process, including callers on FRB's worker pool.
 static WRITES: Mutex<()> = Mutex::new(());
@@ -13,7 +13,10 @@ const DEVICE_ONLY: &[&str] = &[
     "webdav",
     "disableSyncFields",
     "deviceId",
+    "readerOrientationBehavior",
 ];
+const READER_SCOPES: [&str; 2] = ["comicSpecificSettings", "deviceSpecificSettings"];
+const PAGE_FLASH: &str = "flashWhiteScreenOnPageTurn";
 
 fn read_optional(path: &Path) -> Result<Option<Value>> {
     match fs::read(path) {
@@ -50,13 +53,14 @@ pub fn load(directory: &str) -> Result<Value> {
     Ok(json!({ "settings":settings, "searchHistory": history, "implicitData": implicit }))
 }
 
-fn excluded(settings: &Value) -> Vec<String> {
+fn excluded(settings: &Value) -> HashSet<String> {
     settings["disableSyncFields"]
         .as_str()
         .unwrap_or_default()
         .split(',')
         .map(str::trim)
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && *s != "dataVersion")
+        .chain(DEVICE_ONLY.iter().copied())
         .map(str::to_owned)
         .collect()
 }
@@ -93,19 +97,50 @@ fn save_locked(directory: &str, mut data: Value) -> Result<()> {
 pub fn sync_snapshot(mut data: Value) -> Value {
     let exclusions = excluded(&data["settings"]);
     if let Some(settings) = data["settings"].as_object_mut() {
-        for key in exclusions {
-            if key != "dataVersion" {
-                settings.remove(&key);
-            }
-        }
-        for key in DEVICE_ONLY {
-            settings.remove(*key);
-        }
+        remove_excluded_settings(settings, &exclusions);
     }
     if let Some(data) = data.as_object_mut() {
         data.remove("implicitData");
     }
     data
+}
+
+fn remove_excluded_settings(settings: &mut Map<String, Value>, excluded: &HashSet<String>) {
+    settings.retain(|key, _| !excluded.contains(key));
+    for scope in READER_SCOPES {
+        if let Some(records) = settings.get_mut(scope).and_then(Value::as_object_mut) {
+            for record in records.values_mut().filter_map(Value::as_object_mut) {
+                record.retain(|key, _| !excluded.contains(key));
+            }
+        }
+    }
+}
+
+fn restore_excluded_overrides(
+    incoming: &mut Map<String, Value>,
+    local: &Value,
+    excluded: &HashSet<String>,
+) {
+    let Some(local) = local.as_object() else {
+        return;
+    };
+    for (owner, record) in local {
+        let Some(fields) = record.as_object() else {
+            continue;
+        };
+        for (key, value) in fields.iter().filter(|(key, _)| excluded.contains(*key)) {
+            // A device or comic can have a local override even when the sender
+            // has no record for it. Keep its enabled flag in that case.
+            let target = incoming.entry(owner).or_insert_with(|| {
+                let mut record = json!({});
+                if let Some(enabled) = fields.get("enabled") {
+                    record["enabled"] = enabled.clone();
+                }
+                record
+            });
+            target[key] = value.clone();
+        }
+    }
 }
 
 pub fn advance_revision(directory: &str, webdav: &Value, version: u64) -> Result<()> {
@@ -174,19 +209,27 @@ pub fn edit_implicit(directory: &str, changes: serde_json::Map<String, Value>) -
     Ok(data.to_string())
 }
 
-pub fn merge(mut current: Value, incoming: Value) -> Result<Value> {
-    let excluded = excluded(&current["settings"]);
+pub fn merge(mut current: Value, mut incoming: Value) -> Result<Value> {
+    let mut excluded = excluded(&current["settings"]);
     let settings = current["settings"]
         .as_object_mut()
         .context("Invalid local settings")?;
-    if let Some(incoming) = incoming["settings"].as_object() {
-        for (key, value) in incoming {
-            if !DEVICE_ONLY.contains(&key.as_str())
-                && (key == "dataVersion" || !excluded.contains(key))
-            {
-                if let Some(value) = crate::settings_edits::normalized_value(key, value) {
-                    settings.insert(key.clone(), value);
+    if let Some(incoming) = incoming["settings"].as_object_mut() {
+        // A sender that opted out (or predates the preference) sends no flash
+        // setting. Replacing its scoped maps must not erase local preferences.
+        if !incoming.contains_key(PAGE_FLASH) {
+            excluded.insert(PAGE_FLASH.to_owned());
+        }
+        remove_excluded_settings(incoming, &excluded);
+        for (key, value) in incoming.iter() {
+            if let Some(mut value) = crate::settings_edits::normalized_value(key, value) {
+                if READER_SCOPES.contains(&key.as_str()) {
+                    if let (Some(records), Some(local)) = (value.as_object_mut(), settings.get(key))
+                    {
+                        restore_excluded_overrides(records, local, &excluded);
+                    }
                 }
+                settings.insert(key.clone(), value);
             }
         }
     }
@@ -292,6 +335,55 @@ mod tests {
         assert_eq!(result["settings"]["language"], "zh-CN");
         assert_eq!(result["settings"]["theme_mode"], "light");
         assert_eq!(load(directory)?["settings"]["deviceId"], "device");
+        Ok(())
+    }
+
+    #[test]
+    fn reader_appearance_edits_validate_and_reload_in_each_scope() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let directory = root.path().to_str().unwrap();
+        let write = |changes: Value| -> Result<Value> {
+            Ok(serde_json::from_str(&edit(
+                directory,
+                serde_json::from_value(changes)?,
+            )?)?)
+        };
+        let changes = json!([
+            {"scope":"global","key":"readerBackground","change":{"action":"set","value":"sepia"}},
+            {"scope":"global","key":"readerOrientationBehavior","change":{"action":"set","value":"rememberPerComic"}},
+            {"scope":"device","edit":{"key":"enabled","value":true}},
+            {"scope":"device","edit":{"key":"readerNightMode","value":"warm"}},
+            {"scope":"device","edit":{"key":"readerNightModeIntensity","value":0.8}},
+            {"scope":"comic","owner":"book@source","edit":{"key":"enabled","value":true}},
+            {"scope":"comic","owner":"book@source","edit":{"key":"readerNightMode","value":"red"}},
+            {"scope":"comic","owner":"book@source","edit":{"key":"readerPageMarginEnabled","value":true}},
+            {"scope":"comic","owner":"book@source","edit":{"key":"readerPageMarginPercent","value":39.9}},
+            {"scope":"comic","owner":"book@source","edit":{"key":PAGE_FLASH,"value":true}}
+        ]);
+        assert_eq!(write(changes)?["rejected"], json!([]));
+        let book = Some("book@source");
+        let s = &load(directory)?["settings"];
+        assert_eq!(reader_setting(s, book, "readerBackground"), "sepia");
+        assert_eq!(reader_setting(s, None, "readerNightMode"), "warm");
+        assert_eq!(reader_setting(s, book, "readerNightMode"), "red");
+        assert_eq!(reader_setting(s, book, "readerNightModeIntensity"), 0.8);
+        assert_eq!(reader_setting(s, None, "readerPageMarginPercent"), 19.3);
+        assert_eq!(reader_setting(s, book, "readerPageMarginEnabled"), true);
+        assert_eq!(reader_setting(s, book, "readerPageMarginPercent"), 39.9);
+        assert_eq!(reader_setting(s, book, PAGE_FLASH), true);
+        assert_eq!(reader_setting(s, None, PAGE_FLASH), false);
+        assert_eq!(s["readerOrientationBehavior"], "rememberPerComic");
+
+        let invalid = write(json!([
+            {"scope":"global","key":"readerPageMarginPercent","change":{"action":"set","value":40.1}},
+            {"scope":"device","edit":{"key":"readerNightModeIntensity","value":-1}},
+            {"scope":"device","edit":{"key":"readerNightMode","value":"blue"}},
+            {"scope":"comic","owner":"book@source","edit":{"key":"readerBackground","value":"invalid"}},
+            {"scope":"comic","owner":"book@source","edit":{"key":"readerOrientationBehavior","value":"sessionOnly"}},
+            {"scope":"global","key":"readerOrientationBehavior","change":{"action":"set","value":"portrait"}}
+        ]))?;
+        assert_eq!(invalid["rejected"].as_array().unwrap().len(), 6);
+        assert_eq!(&load(directory)?["settings"], s);
         Ok(())
     }
 

@@ -32,6 +32,7 @@ import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/foundation/log.dart';
 import 'package:venera_edge/foundation/res.dart';
 import 'package:venera_edge/foundation/read_later.dart';
+import 'package:venera_edge/foundation/reader_orientation.dart';
 import 'package:venera_edge/network/images.dart';
 import 'package:venera_edge/pages/reader/reading_time_tracker.dart';
 import 'package:venera_edge/pages/settings/settings_page.dart';
@@ -40,6 +41,7 @@ import 'package:venera_edge/utils/data_sync.dart';
 import 'package:venera_edge/utils/ext.dart';
 import 'package:venera_edge/utils/file_type.dart';
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/reader_appearance.dart';
 import 'package:venera_edge/utils/reader_page_layout.dart';
 import 'package:venera_edge/utils/reader_spread_geometry.dart';
 import 'package:venera_edge/utils/tags_translation.dart';
@@ -575,18 +577,23 @@ class _ReaderState extends State<Reader>
       focusNode: focusNode,
       autofocus: true,
       onKeyEvent: onKeyEvent,
-      child: Overlay(
-        initialEntries: [
-          OverlayEntry(
-            builder: (context) {
-              return _ReaderScaffold(
-                child: _ReaderGestureDetector(
-                  child: _ReaderImages(key: ValueKey(_chapterSession)),
-                ),
-              );
-            },
-          ),
-        ],
+      child: ReaderAppearance.fromSettings(
+        context: context,
+        comicId: cid,
+        sourceKey: type.sourceKey,
+        child: Overlay(
+          initialEntries: [
+            OverlayEntry(
+              builder: (context) {
+                return _ReaderScaffold(
+                  child: _ReaderGestureDetector(
+                    child: _ReaderImages(key: ValueKey(_chapterSession)),
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

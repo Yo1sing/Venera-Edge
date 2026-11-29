@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.net.Uri
@@ -14,6 +15,7 @@ import android.provider.Settings
 import android.provider.DocumentsContract
 import android.util.Log
 import android.view.KeyEvent
+import android.view.Surface
 import androidx.activity.result.ActivityResultCallback
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContract
@@ -48,6 +50,26 @@ class MainActivity : FlutterFragmentActivity() {
     private val sharedTexts = ArrayList<String>()
 
     private var textShareHandler: ((String) -> Unit)? = null
+
+    @Suppress("DEPRECATION")
+    private fun readerOrientation(): Map<String, Any> {
+        val rotation = windowManager.defaultDisplay.rotation
+        val reversed = rotation == Surface.ROTATION_180 || rotation == Surface.ROTATION_270
+        val displayOrientation = when (resources.configuration.orientation) {
+            Configuration.ORIENTATION_LANDSCAPE -> if (reversed)
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            else -> if (reversed)
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        val mode = when (requestedOrientation) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT, ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT -> "portrait"
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE, ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE -> "landscape"
+            else -> "automatic"
+        }
+        return mapOf("requested" to requestedOrientation, "display" to displayOrientation, "mode" to mode)
+    }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
@@ -149,6 +171,20 @@ class MainActivity : FlutterFragmentActivity() {
         ).setMethodCallHandler { call, res ->
             when (call.method) {
                 "getProxy" -> res.success(getProxy())
+                "getReaderOrientation" -> res.success(readerOrientation())
+                "setReaderOrientation" -> {
+                    requestedOrientation = when (val mode = call.arguments) {
+                        "automatic" -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
+                        "portrait" -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
+                        "landscape" -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
+                        is Int -> mode // The exact activity or display orientation captured on entry.
+                        else -> {
+                            res.error("invalid_orientation", "Unknown reader orientation", null)
+                            return@setMethodCallHandler
+                        }
+                    }
+                    res.success(null)
+                }
                 "setScreenOn" -> {
                     val set = call.argument<Boolean>("set") ?: false
                     if (set) {

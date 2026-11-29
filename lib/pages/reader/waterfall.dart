@@ -208,11 +208,11 @@ class _WaterfallModeState extends _ContinuousModeState {
 
   @override
   void onPositionChanged() {
-    if (!mounted || _restoringAnchor || _positionScheduled) return;
+    if (!mounted || _restoringAnchor || _resizeAnchor != null || _positionScheduled) return;
     _positionScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _positionScheduled = false;
-      if (!mounted || _restoringAnchor || reader.isPageAnimating) return;
+      if (!mounted || _restoringAnchor || _resizeAnchor != null || reader.isPageAnimating) return;
 
       final visible = _visibleRows();
       if (visible.isEmpty) return;

@@ -252,6 +252,19 @@ pub fn valid(key: &str, value: &Value) -> bool {
         "moveFavoriteAfterRead" => validate_choice(value, &["none", "start", "end"]),
         "onClickFavorite" => validate_choice(value, &["viewDetail", "read"]),
         "longPressZoomPosition" => validate_choice(value, &["press", "center"]),
+        "readerBackground" => validate_choice(value, &["theme", "white", "gray", "black", "sepia"]),
+        "readerNightMode" => validate_choice(value, &["none", "warm", "dark", "red"]),
+        "readerNightModeIntensity" => value.as_f64().is_some_and(|v| (0.0..=0.8).contains(&v)),
+        "readerPageMarginPercent" => value.as_f64().is_some_and(|v| (0.0..=40.0).contains(&v)),
+        "readerOrientationBehavior" => validate_choice(
+            value,
+            &[
+                "keepAfterExit",
+                "sessionOnly",
+                "rememberGlobally",
+                "rememberPerComic",
+            ],
+        ),
         "readerMode" => validate_choice(
             value,
             &[
@@ -310,6 +323,12 @@ fn reader_key(key: &str) -> bool {
         key,
         "readerMode"
             | "readerTwoPageSpread"
+            | "readerBackground"
+            | "readerNightMode"
+            | "readerNightModeIntensity"
+            | "readerPageMarginEnabled"
+            | "readerPageMarginPercent"
+            | "flashWhiteScreenOnPageTurn"
             | "readerWaterfall"
             | "autoPageTurningInterval"
             | "readerScreenPicNumberForLandscape"

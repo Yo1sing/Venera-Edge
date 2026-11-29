@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
 import 'package:venera_edge/components/window_frame.dart';
 import 'package:venera_edge/foundation/app.dart';
@@ -194,15 +195,15 @@ void main() {
       expect(left.height, closeTo(right.height, 1));
       expect(left.right, closeTo(right.left, 1));
       expect(right.width / right.height, closeTo(.7, .01));
-      final gallery = tester.widget<PhotoViewGallery>(
-        find.byType(PhotoViewGallery),
-      );
-      final controller = gallery
-          .builder!(
-            tester.element(find.byType(PhotoViewGallery)),
-            reader().page,
-          )
-          .controller!;
+      PhotoViewController currentController() {
+        final gallery = find.byType(PhotoViewGallery);
+        return tester
+            .widget<PhotoViewGallery>(gallery)
+            .builder!(tester.element(gallery), reader().page)
+            .controller!;
+      }
+
+      final controller = currentController();
       final initial = controller.getInitialScale!()!;
       Future<void> doubleTapAt(Offset at) async {
         await tester.tapAt(at);
@@ -214,8 +215,38 @@ void main() {
       await doubleTapAt(right.center);
       expect(controller.scale, greaterThan(initial * 1.2));
       expect(reader().currentSourcePage, 2);
+      final zoom = controller.scale!;
+      appdata.settings['readerBackground'] = 'sepia';
+      appdata.settings['readerNightMode'] = 'warm';
+      appdata.settings['readerNightModeIntensity'] = 0.4;
+      reader().update();
+      await tester.pumpAndSettle();
+      expect(
+        (tester
+                    .widget<PhotoViewGallery>(find.byType(PhotoViewGallery))
+                    .backgroundDecoration
+                as BoxDecoration)
+            .color,
+        const Color(0xfff1e4c3),
+      );
+      expect(
+        tester.widget<ColoredBox>(key('reader-night-overlay')).color,
+        Colors.orange.withValues(alpha: 0.4),
+      );
+      await toolbar();
+      await tap(key('reader-page-margin-button'));
+      final controls = key('reader-page-margin-controls');
+      await tap(find.descendant(of: controls, matching: find.text('19.3%')));
+      await tester.enterText(find.byType(TextFormField), '20');
+      await tap(find.text('Confirm'));
+      expect(appdata.settings['readerPageMarginEnabled'], true);
+      expect(appdata.settings['readerPageMarginPercent'], 20);
+      expect(reader().currentSourcePage, 2);
+      expect(controller.scale, closeTo(zoom, .02));
       await doubleTapAt(right.center);
       expect(controller.scale, closeTo(initial, .02));
+      expect(tester.getSize(image(2)).height, closeTo(right.height * .6, 1));
+      await tap(key('reader-page-margin-button'));
 
       Future<void> goToImage(int page) async {
         reader().toPage(reader().imageLayout.pageForImage(page));
@@ -228,6 +259,13 @@ void main() {
         );
       }
 
+      appdata.settings['flashWhiteScreenOnPageTurn'] = true;
+      reader().toPage(reader().imageLayout.pageForImage(3));
+      await tester.pump();
+      expect(key('reader-page-flash'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(key('reader-page-flash'), findsNothing);
+      appdata.settings['flashWhiteScreenOnPageTurn'] = false;
       await goToImage(3);
       await until('wide image alone', () => range() == (2, 3));
       await toolbar();
@@ -320,6 +358,20 @@ void main() {
       expect(reader().currentSourcePage, 5);
       await resize(const Size(1000, 680));
       expect(range(), (4, 5));
+      expect(reader().currentSourcePage, 5);
+      final single = currentController();
+      await until(
+        'single image scale',
+        () => single.getInitialScale?.call() != null,
+      );
+      final resting = single.scale!;
+      await doubleTapAt(tester.getCenter(find.byType(PhotoViewGallery)));
+      final zoomed = single.scale!;
+      expect(zoomed, greaterThan(resting));
+      appdata.settings['readerPageMarginPercent'] = 30.0;
+      reader().update();
+      await tester.pumpAndSettle();
+      expect(single.scale, closeTo(zoomed * .4 / .6, .02));
       expect(reader().currentSourcePage, 5);
       await resize(const Size(430, 820));
       reader().toPage(1);

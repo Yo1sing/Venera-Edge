@@ -201,8 +201,51 @@ void main() {
     expect(history.group, 1);
 
     final dynamic reader = tester.state(find.byType(Reader));
+    final scroll = tester
+        .state<ScrollableState>(
+          find
+              .descendant(of: listFinder, matching: find.byType(Scrollable))
+              .first,
+        )
+        .position;
+    scroll.jumpTo(scroll.pixels + 160);
+    await tester.pumpAndSettle();
+    double leadingEdge() => list().itemPositionsNotifier!.itemPositions.value
+        .firstWhere((row) => row.index == 5)
+        .itemLeadingEdge;
+    final beforeResize = leadingEdge();
+    expect(beforeResize, lessThan(-.1));
+    appdata.settings.setReaderSetting(
+      'waterfall',
+      'local',
+      'readerPageMarginPercent',
+      25.0,
+    );
+    appdata.settings.setReaderSetting(
+      'waterfall',
+      'local',
+      'readerPageMarginEnabled',
+      true,
+    );
+    appdata.settings.setReaderSetting(
+      'waterfall',
+      'local',
+      'flashWhiteScreenOnPageTurn',
+      true,
+    );
+    reader.update();
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byType(ComicImage).first).width,
+      closeTo(tester.getSize(listFinder).width * .5, 1),
+    );
+    expect(history.ep, 2);
+    expect(history.page, 1);
+    expect(leadingEdge(), closeTo(beforeResize * .5, .01));
+    expect(identical(list().itemScrollController, controller), isTrue);
     expect(reader.toPage(2), isTrue);
     await pumpUntil(() => history.ep == 2 && history.page == 2);
+    expect(find.byKey(const Key('reader-page-flash')), findsNothing);
     expect(ReadLaterManager().containsComic(comic), isTrue);
     expect(reader.toChapter(1, toLastPage: true), isTrue);
     await pumpUntil(

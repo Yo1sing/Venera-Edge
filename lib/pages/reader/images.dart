@@ -65,6 +65,7 @@ class _ReaderImagesState extends State<_ReaderImages> {
         reader.prepareSpreadLayout();
         reader.updateHistory();
       });
+      if (session != 0) context.readerScaffold.flashOnPageTurn();
     } catch (e) {
       if (!mounted || session != reader._chapterSession) return;
       setState(() {
@@ -146,6 +147,9 @@ class _GalleryModeState extends State<_GalleryMode>
   int get preCacheCount => appdata.settings["preloadImageCount"];
 
   var photoViewControllers = <int, PhotoViewController>{};
+  final _unmarginedInitialScales = <int, double>{};
+  double? _lastMargin;
+  late int _displayedPage;
 
   late final int _chapterSession;
   final _pendingSpreadSizes = <int, Size>{};
@@ -230,6 +234,7 @@ class _GalleryModeState extends State<_GalleryMode>
   void initState() {
     reader = context.reader;
     _chapterSession = reader._chapterSession;
+    _displayedPage = reader.page;
     controller = PageController(initialPage: reader.page, keepPage: false);
     reader._imageViewController = this;
     Future.microtask(() {
@@ -324,12 +329,38 @@ class _GalleryModeState extends State<_GalleryMode>
 
   @override
   Widget build(BuildContext context) {
+    final appearance = ReaderAppearance.of(context);
+    final margin = appearance.margin ?? 0;
+    final previousMargin = _lastMargin;
+    _lastMargin = margin;
+    if (previousMargin != null &&
+        previousMargin != margin &&
+        !reader.twoPageSpread) {
+      // Native single-image PhotoViews keep the controller scale across builds.
+      // Preserve the user's zoom relative to the new fit-to-screen scale.
+      final ratio = (1 - 2 * margin) / (1 - 2 * previousMargin);
+      for (final entry in photoViewControllers.entries) {
+        final (start, end) = getPageImagesRange(entry.key);
+        if (end - start != 1) continue;
+        final photo = entry.value;
+        final scale = photo.scale;
+        final initial = photo.getInitialScale?.call();
+        if (scale == null || initial == null) continue;
+        _unmarginedInitialScales.putIfAbsent(
+          entry.key, () => initial / (1 - 2 * previousMargin),
+        );
+        photo.updateMultiple(
+          scale: scale * ratio, position: photo.position * ratio,
+        );
+      }
+    }
     return LayoutBuilder(
-      builder: (context, constraints) => _buildGallery(constraints.biggest),
+      builder: (context, constraints) =>
+          _buildGallery(constraints.biggest, appearance.background, margin),
     );
   }
 
-  Widget _buildGallery(Size viewportSize) {
+  Widget _buildGallery(Size viewportSize, Color background, double margin) {
     return Listener(
       onPointerDown: (event) {
         fingers++;
@@ -350,7 +381,7 @@ class _GalleryModeState extends State<_GalleryMode>
       },
       child: PhotoViewGallery.builder(
         backgroundDecoration: BoxDecoration(
-          color: Theme.of(context).scaffoldBackgroundColor,
+          color: background,
         ),
         reverse: reader.mode == ReaderMode.galleryRightToLeft,
         scrollDirection: reader.mode == ReaderMode.galleryTopToBottom
@@ -380,6 +411,7 @@ class _GalleryModeState extends State<_GalleryMode>
             if (!reader.twoPageSpread && pageImages.length == 1) {
               return PhotoViewGalleryPageOptions(
                 filterQuality: FilterQuality.medium,
+                initialScale: PhotoViewComputedScale.contained * (1 - 2 * margin),
                 controller: photoViewControllers[index],
                 imageProvider: _createImageProviderFromKey(
                   pageImages[0],
@@ -398,11 +430,17 @@ class _GalleryModeState extends State<_GalleryMode>
               controller: photoViewControllers[index],
               minScale: PhotoViewComputedScale.contained * 1.0,
               maxScale: PhotoViewComputedScale.covered * 10.0,
-              child: buildPageImages(
-                pageImages,
-                startIndex,
-                singleCover:
-                    index == 1 && reader.imageLayout.firstPageCount == 1,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: viewportSize.width * margin,
+                  vertical: viewportSize.height * margin,
+                ),
+                child: buildPageImages(
+                  pageImages,
+                  startIndex,
+                  singleCover:
+                      index == 1 && reader.imageLayout.firstPageCount == 1,
+                ),
               ),
             );
           }
@@ -415,7 +453,7 @@ class _GalleryModeState extends State<_GalleryMode>
             minScale: PhotoViewComputedScale.contained * 1.0,
             maxScale: PhotoViewComputedScale.covered * 10.0,
             backgroundDecoration: BoxDecoration(
-              color: Theme.of(context).scaffoldBackgroundColor,
+              color: background,
             ),
             child: Center(
               child: SizedBox(
@@ -447,6 +485,10 @@ class _GalleryModeState extends State<_GalleryMode>
               controller.jumpToPage(totalPages);
             }
           } else {
+            if (i != _displayedPage) {
+              _displayedPage = i;
+              context.readerScaffold.flashOnPageTurn();
+            }
             reader.setPage(i);
             context.readerScaffold.update();
             // Auto close toolbar when entering chapter comments page
@@ -459,6 +501,7 @@ class _GalleryModeState extends State<_GalleryMode>
           for (var key in keys) {
             if (key != i) {
               photoViewControllers.remove(key);
+              _unmarginedInitialScales.remove(key);
             }
           }
         },
@@ -631,7 +674,7 @@ class _GalleryModeState extends State<_GalleryMode>
       return;
     }
     final photoViewController = photoViewControllers[reader.page];
-    final initial = photoViewController?.getInitialScale?.call();
+    final initial = _initialScale();
     if (photoViewController == null || initial == null) return;
     final target = initial * 1.75;
     var size = reader.size;
@@ -655,11 +698,17 @@ class _GalleryModeState extends State<_GalleryMode>
     }
     isLongPressing = false;
     final photoViewController = photoViewControllers[reader.page];
-    final initial = photoViewController?.getInitialScale?.call();
+    final initial = _initialScale();
     if (initial != null) photoViewController?.animateScale?.call(initial);
   }
 
   Timer? keyRepeatTimer;
+
+  double? _initialScale() {
+    final base = _unmarginedInitialScales[reader.page];
+    if (base != null) return base * (1 - 2 * (_lastMargin ?? 0));
+    return photoViewControllers[reader.page]?.getInitialScale?.call();
+  }
 
   @override
   void handleKeyEvent(KeyEvent event) {
@@ -786,6 +835,9 @@ class _ContinuousModeState extends State<_ContinuousMode>
   var itemPositionsListener = ItemPositionsListener.create();
   var photoViewController = PhotoViewController();
   ScrollController? _scrollController;
+  ({Size viewport, double extent})? _lastImageLayout;
+  ({int page, double offset})? _resizeAnchor;
+  int _resizeGeneration = 0;
 
   ScrollController get scrollController => _scrollController!;
 
@@ -857,7 +909,8 @@ class _ContinuousModeState extends State<_ContinuousMode>
   }
 
   void onPositionChanged() {
-    if (itemPositionsListener.itemPositions.value.isEmpty) {
+    if (_resizeAnchor != null ||
+        itemPositionsListener.itemPositions.value.isEmpty) {
       return;
     }
     final positions = itemPositionsListener.itemPositions.value;
@@ -980,6 +1033,64 @@ class _ContinuousModeState extends State<_ContinuousMode>
 
   @override
   Widget build(BuildContext context) {
+    final appearance = ReaderAppearance.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) =>
+          _buildImages(constraints.biggest, appearance),
+    );
+  }
+
+  void _preserveReadingPosition(Size viewport, double crossExtent) {
+    final layout = (viewport: viewport, extent: crossExtent);
+    final previous = _lastImageLayout;
+    _lastImageLayout = layout;
+    if (previous == null || layout == previous || previous.extent <= 0) return;
+    final vertical = reader.mode == ReaderMode.continuousTopToBottom;
+    if (_resizeAnchor == null) {
+      final page = reader.page;
+      final row = listIndex(page);
+      final position = itemPositionsListener.itemPositions.value
+          .where((item) => item.index == row).firstOrNull;
+      if (position == null) return;
+      final main = vertical ? previous.viewport.height : previous.viewport.width;
+      _resizeAnchor = (
+        page: page,
+        offset: position.itemLeadingEdge * main / previous.extent,
+      );
+    }
+    final anchor = _resizeAnchor!;
+    final main = vertical ? viewport.height : viewport.width;
+    final alignment = main > 0 ? anchor.offset * crossExtent / main : 0.0;
+    final generation = ++_resizeGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || generation != _resizeGeneration) return;
+      if (itemScrollController.isAttached) {
+        itemScrollController.jumpTo(
+          index: listIndex(anchor.page), alignment: alignment.clamp(0.0, 1.0),
+        );
+      }
+      // The positioned list accepts non-negative alignments. Restore the part
+      // of a tall page already above the viewport once its row is laid out.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || generation != _resizeGeneration) return;
+        if (alignment < 0 && _scrollController?.hasClients == true) {
+          final pos = scrollController.position;
+          final target = pos.pixels - alignment * pos.viewportDimension;
+          pos.jumpTo(target.clamp(pos.minScrollExtent, pos.maxScrollExtent));
+        }
+        _resizeAnchor = null;
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    });
+  }
+
+  Widget _buildImages(Size viewport, ReaderAppearance appearance) {
+    final vertical = reader.mode == ReaderMode.continuousTopToBottom;
+    final margin = appearance.margin;
+    final crossExtent = vertical && margin == null && appearance.limitImageWidth
+        ? math.min(viewport.width, viewport.height * 0.7)
+        : (vertical ? viewport.width : viewport.height) * (1 - 2 * (margin ?? 0));
+    _preserveReadingPosition(viewport, crossExtent);
     Widget widget = ScrollablePositionedList.builder(
       initialScrollIndex: listIndex(reader.page),
       itemScrollController: itemScrollController,
@@ -1005,27 +1116,26 @@ class _ContinuousModeState extends State<_ContinuousMode>
       itemBuilder: (context, index) {
         final boundary = boundaryItem(index);
         if (boundary != null) return boundary;
-        double? width, height;
-        if (reader.mode == ReaderMode.continuousLeftToRight ||
-            reader.mode == ReaderMode.continuousRightToLeft) {
-          height = double.infinity;
-        } else {
-          width = double.infinity;
-        }
-
         final image = imageAt(index);
-
         return ColoredBox(
-          color: Theme.of(context).scaffoldBackgroundColor,
-          child: ComicImage(
-            key: swipeToChangeChapter ? null : ValueKey(image),
-            filterQuality: FilterQuality.medium,
-            image: image,
-            width: width,
-            height: height,
-            fit: BoxFit.contain,
-            onInit: (state) => imageStates.add(state),
-            onDispose: (state) => imageStates.remove(state),
+          color: appearance.background,
+          child: Center(
+            child: SizedBox(
+              width: vertical ? crossExtent : null,
+              height: vertical ? null : crossExtent,
+              child: ComicImage(
+                key: swipeToChangeChapter
+                    ? ValueKey('reader-continuous-image-$index')
+                    : ValueKey(image),
+                filterQuality: FilterQuality.medium,
+                image: image,
+                width: vertical ? double.infinity : null,
+                height: vertical ? null : double.infinity,
+                fit: BoxFit.contain,
+                onInit: (state) => imageStates.add(state),
+                onDispose: (state) => imageStates.remove(state),
+              ),
+            ),
           ),
         );
       },
@@ -1168,25 +1278,15 @@ class _ContinuousModeState extends State<_ContinuousMode>
       },
       child: widget,
     );
-    var width = reader.size.width;
-    var height = reader.size.height;
-    if (appdata.settings['limitImageWidth'] &&
-        width / height > 0.7 &&
-        reader.mode == ReaderMode.continuousTopToBottom) {
-      width = height * 0.7;
-    }
-
     return PhotoView.customChild(
-      backgroundDecoration: BoxDecoration(
-        color: Theme.of(context).scaffoldBackgroundColor,
-      ),
-      childSize: Size(width, height),
+      backgroundDecoration: BoxDecoration(color: appearance.background),
+      childSize: viewport,
       minScale: 1.0,
       maxScale: 2.5,
       strictScale: true,
       controller: photoViewController,
       onScaleUpdate: onScaleUpdate,
-      child: SizedBox(width: width, height: height, child: widget),
+      child: SizedBox.fromSize(size: viewport, child: widget),
     );
   }
 

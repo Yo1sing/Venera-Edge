@@ -327,6 +327,83 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sync_archive_preserves_local_flash_overrides_when_either_device_opts_out() -> Result<()> {
+        let source = tempfile::tempdir()?;
+        let target = tempfile::tempdir()?;
+        let cache = tempfile::tempdir()?;
+        let (source, target, cache) = (
+            source.path().to_str().unwrap(),
+            target.path().to_str().unwrap(),
+            cache.path().to_str().unwrap(),
+        );
+        let flash = "flashWhiteScreenOnPageTurn";
+        for sender_sync in [true, false] {
+            crate::settings::save(
+                source,
+                json!({
+                    "settings": {
+                        "deviceId": "sender", "readerOrientationBehavior": "rememberPerComic",
+                        "disableSyncFields": if sender_sync { "" } else { flash }, flash: true,
+                        "comicSpecificSettings": {"book": {"enabled": true, flash: true, "readerNightMode": "red"}},
+                        "deviceSpecificSettings": {"sender": {"enabled": true, flash: true}}
+                    }, "searchHistory": []
+                }),
+            )?;
+            let archive = export(source, cache, true)?;
+            let prepared = prepare(&archive, cache, None)?.unwrap();
+            let archived = &prepared.data.as_ref().unwrap()["settings"];
+            assert!(archived.get("readerOrientationBehavior").is_none());
+            assert_eq!(archived.get(flash).is_some(), sender_sync);
+            assert_eq!(
+                archived["comicSpecificSettings"]["book"]
+                    .get(flash)
+                    .is_some(),
+                sender_sync
+            );
+            assert_eq!(
+                archived["deviceSpecificSettings"]["sender"]
+                    .get(flash)
+                    .is_some(),
+                sender_sync
+            );
+
+            for receiver_sync in [true, false] {
+                crate::settings::save(
+                    target,
+                    json!({
+                        "settings": {
+                            "deviceId": "receiver", "readerOrientationBehavior": "sessionOnly",
+                            "disableSyncFields": if receiver_sync { "" } else { flash }, flash: false,
+                            "comicSpecificSettings": {"book": {"enabled": true, flash: false}},
+                            "deviceSpecificSettings": {"receiver": {"enabled": true, flash: true}}
+                        }, "searchHistory": []
+                    }),
+                )?;
+                prepared.apply_checked(target, None)?;
+                let saved = &crate::settings::load(target)?["settings"];
+                let sync_flash = sender_sync && receiver_sync;
+                assert_eq!(saved[flash], sync_flash);
+                assert_eq!(saved["comicSpecificSettings"]["book"][flash], sync_flash);
+                assert_eq!(
+                    saved["comicSpecificSettings"]["book"]["readerNightMode"],
+                    "red"
+                );
+                assert_eq!(
+                    saved["deviceSpecificSettings"]["sender"]
+                        .get(flash)
+                        .is_some(),
+                    sync_flash
+                );
+                if !sync_flash {
+                    assert_eq!(crate::settings::reader_setting(saved, None, flash), true);
+                }
+                assert_eq!(saved["readerOrientationBehavior"], "sessionOnly");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn optional_reading_databases_restore_on_open_handles() -> Result<()> {
         use crate::api::read_later::{ReadLaterEntry, ReadLaterStore};
         use crate::api::reading_statistics::{ReadingDaySlice, ReadingStatisticsStore};
