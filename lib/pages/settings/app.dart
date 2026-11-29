@@ -161,8 +161,8 @@ class _AppSettingsState extends State<AppSettings> {
         SelectSetting(
           title: "Language".tl,
           settingKey: "language",
-          optionTranslation: const {
-            "system": "System",
+          optionTranslation: {
+            "system": "System".tl,
             "zh-CN": "简体中文",
             "zh-TW": "繁體中文",
             "en-US": "English",
@@ -211,13 +211,19 @@ class LogsPage extends StatefulWidget {
 }
 
 class _LogsPageState extends State<LogsPage> {
-  String logLevelToShow = "all";
+  LogLevel? logLevelToShow;
 
   @override
   Widget build(BuildContext context) {
-    var logToShow = logLevelToShow == "all"
+    final levelLabels = <LogLevel?, String>{
+      null: 'All'.tl,
+      LogLevel.info: 'Information'.tl,
+      LogLevel.warning: 'Warning'.tl,
+      LogLevel.error: 'Error'.tl,
+    };
+    var logToShow = logLevelToShow == null
         ? Log.logs
-        : Log.logs.where((log) => log.level.name == logLevelToShow).toList();
+        : Log.logs.where((log) => log.level == logLevelToShow).toList();
     return Scaffold(
       appBar: Appbar(
         title: Text("Logs".tl),
@@ -229,11 +235,11 @@ class _LogsPageState extends State<LogsPage> {
             ),
             popupBuilder: (_) => prism.PopupMenu(
               items: [
-                for (final level in const ['all', 'info', 'warning', 'error'])
+                for (final entry in levelLabels.entries)
                   prism.PopupMenuItem(
-                    label: level,
-                    checked: level == logLevelToShow,
-                    onPressed: () => setState(() => logLevelToShow = level),
+                    label: entry.value,
+                    checked: entry.key == logLevelToShow,
+                    onPressed: () => setState(() => logLevelToShow = entry.key),
                   ),
               ],
             ),
@@ -270,13 +276,13 @@ class _LogsPageState extends State<LogsPage> {
         controller: ScrollController(),
         itemCount: logToShow.length,
         itemBuilder: (context, index) {
+          index = logToShow.length - index - 1;
           final colors = context.colorScheme;
           final (background, foreground) = switch (logToShow[index].level) {
             LogLevel.error => (colors.error, colors.onError),
             LogLevel.warning => (colors.errorContainer, colors.onErrorContainer),
             LogLevel.info => (colors.primaryContainer, colors.onPrimaryContainer),
           };
-          index = logToShow.length - index - 1;
           return Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: SelectionArea(
@@ -310,7 +316,7 @@ class _LogsPageState extends State<LogsPage> {
                         child: Padding(
                           padding: const EdgeInsets.fromLTRB(5, 0, 5, 1),
                           child: Text(
-                            logToShow[index].level.name,
+                            levelLabels[logToShow[index].level]!,
                             style: TextStyle(color: foreground),
                           ),
                         ),

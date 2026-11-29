@@ -360,11 +360,8 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
       final tags = reader.widget.tags;
       final author = reader.widget.author;
 
-      var epName =
-          context.reader.widget.chapters?.titles.elementAtOrNull(
-            context.reader.chapter - 1,
-          ) ??
-          "E${context.reader.chapter}";
+      final epName =
+          reader.widget.chapters?.titles.elementAtOrNull(ep - 1) ?? '';
       var translatedTags = tags.map((e) => e.translateTagsToCN).toList();
 
       if (ImageFavoriteManager().has(id, sourceKey, eid, page, ep)) {
@@ -502,11 +499,13 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           for (var index = start; index < end; index++) ...[
             PopupMenuItem(
               value: apply('spread', index),
-              child: Text('P${index + 1} · ${"Show image across both pages".tl}'),
+              child: Text('${"P@page".tlParams({"page": index + 1})} · '
+                  '${"Show image across both pages".tl}'),
             ),
             PopupMenuItem(
               value: apply('page', index),
-              child: Text('P${index + 1} · ${"Treat image as one page".tl}'),
+              child: Text('${"P@page".tlParams({"page": index + 1})} · '
+                  '${"Treat image as one page".tl}'),
             ),
           ],
           PopupMenuItem(
@@ -542,10 +541,10 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
         reader.adjacentChapter(reader.chapter, forward: true) != null;
     // Use maxPage for display (excluding chapter comments page)
     final displayPage = context.reader.page.clamp(1, context.reader.maxPage);
-    var text = "E${context.reader.chapter} : P$displayPage";
-    if (context.reader.widget.chapters == null) {
-      text = "P$displayPage";
-    }
+    final pageLabel = 'P@page'.tlParams({'page': displayPage});
+    final text = reader.widget.chapters == null
+        ? pageLabel
+        : '${"E@ep".tlParams({"ep": reader.chapter})} : $pageLabel';
 
     final buttons = [
       if (reader.twoPageSpread) _spreadOptions(reader),
@@ -673,16 +672,26 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
               return Row(
                 children: [
                   if (!small)
-                    Container(
-                      height: 24,
-                      padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
-                      decoration: BoxDecoration(
-                        color: Theme.of(context).colorScheme.tertiaryContainer,
-                        borderRadius: BorderRadius.circular(8),
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: Container(
+                          height: 24,
+                          padding: const EdgeInsets.fromLTRB(6, 2, 6, 0),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.tertiaryContainer,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            text,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ).paddingLeft(16),
                       ),
-                      child: Center(child: Text(text)),
-                    ).paddingLeft(16),
-                  const Spacer(),
+                    )
+                  else
+                    const Spacer(),
                   for (var button in buttons)
                     if (!small)
                       button.paddingHorizontal(4)
@@ -794,12 +803,11 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   }
 
   Widget buildPageInfoText() {
-    var epName =
-        context.reader.widget.chapters?.titles.elementAtOrNull(
-          context.reader.chapter - 1,
-        ) ??
-        "E${context.reader.chapter}";
-    epName = context.comicText(epName);
+    final chapter = context.reader.chapter;
+    final title = context.reader.widget.chapters?.titles.elementAtOrNull(chapter - 1);
+    var epName = title == null
+        ? 'E@ep'.tlParams({'ep': chapter})
+        : context.comicText(title);
     if (epName.length > 8) {
       epName = "${epName.substring(0, 8)}...";
     }

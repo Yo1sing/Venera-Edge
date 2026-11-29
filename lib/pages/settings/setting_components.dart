@@ -158,7 +158,7 @@ class SelectSetting extends StatelessWidget {
                 ),
           options: optionTranslation,
           value: value is String ? value : null,
-          fallbackLabel: 'None',
+          fallbackLabel: 'None'.tl,
           onChanged: _select,
         );
       },
@@ -399,7 +399,7 @@ class _MultiPagesFilterState extends State<_MultiPagesFilter> {
     );
 
     return ListTile(
-      title: Text(widget.pages[key] ?? "(Invalid) $key"),
+      title: Text(widget.pages[key] ?? "(Invalid) @key".tlParams({'key': key})),
       key: Key(key),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,

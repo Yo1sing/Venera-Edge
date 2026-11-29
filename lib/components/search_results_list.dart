@@ -217,7 +217,10 @@ class _SearchResultsListState extends State<SearchResultsList> {
         Expanded(
           child: TextButton(
             onPressed: _loading ? null : _jump,
-            child: Text('P$_page / ${_maxPage ?? '?'}'),
+            child: Text('P@page / @total'.tlParams({
+              'page': _page,
+              'total': _maxPage ?? '?',
+            })),
           ),
         ),
         OutlinedButton(
@@ -290,7 +293,7 @@ class _SearchResultsListState extends State<SearchResultsList> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     child: Text(
-                      'P$page',
+                      'P@page'.tlParams({'page': page}),
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
                   ),

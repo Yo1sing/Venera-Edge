@@ -8,6 +8,7 @@ import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:venera_edge/utils/data_sync.dart';
+import 'package:venera_edge/utils/translations.dart';
 
 const _kTitleBarHeight = 36.0;
 
@@ -156,9 +157,9 @@ class _WindowFrameState extends State<WindowFrame> with WindowListener {
                           ),
                         ),
                         if (kDebugMode)
-                          const TextButton(
+                          TextButton(
                             onPressed: debug,
-                            child: Text('Debug'),
+                            child: Text('Debug'.tl),
                           ),
                         if (!App.isMacOS)
                           _WindowButtons(

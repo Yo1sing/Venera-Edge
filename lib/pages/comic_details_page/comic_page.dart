@@ -242,7 +242,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     if (widget.sourceKey == 'local') {
       var localComic = LocalManager().find(widget.id, ComicType.local);
       if (localComic == null) {
-        return const Res.error('Local comic not found');
+        return Res.error('Local comic not found'.tl);
       }
       if (isFirst) {
         Future.microtask(() {
@@ -256,7 +256,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     }
     var comicSource = ComicSource.find(widget.sourceKey);
     if (comicSource == null) {
-      return const Res.error('Comic source not found');
+      return Res.error('Comic source not found'.tl);
     }
     isAddToLocalFav = LocalFavoritesManager().isExist(
       widget.id,
@@ -466,12 +466,14 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
                   Builder(
                     builder: (context) {
                       bool haveChapter = comic.chapters != null;
-                      var page = history!.page;
+                      final pageLabel = 'P@page'.tlParams({
+                        'page': history!.page,
+                      });
                       var ep = history!.ep;
                       var group = history!.group;
                       String text;
                       if (haveChapter) {
-                        var epName = "E$ep";
+                        String? epName;
                         String? groupName;
                         try {
                           if (group == null) {
@@ -490,13 +492,15 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
                         } catch (e) {
                           // ignore
                         }
-                        final chapterLabel = context.comicText(epName);
+                        final chapterLabel = epName == null
+                            ? 'E@ep'.tlParams({'ep': ep})
+                            : context.comicText(epName);
                         final location = groupName == null
                             ? chapterLabel
                             : '${context.comicText(groupName)} $chapterLabel';
-                        text = "${"Last Reading".tl}: $location P$page";
+                        text = "${"Last Reading".tl}: $location $pageLabel";
                       } else {
-                        text = "${"Last Reading".tl}: P$page";
+                        text = "${"Last Reading".tl}: $pageLabel";
                       }
                       return Text(text);
                     },

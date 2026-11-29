@@ -11,6 +11,7 @@ import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/foundation/log.dart';
 import 'package:venera_edge/src/rust/api/comic_queue.dart' as backend;
 import 'package:venera_edge/utils/io.dart';
+import 'package:venera_edge/utils/translations.dart';
 
 /// Observable presentation model. Rust owns scheduling, retries, files and checkpoints.
 class DownloadTask with ChangeNotifier {
@@ -20,9 +21,35 @@ class DownloadTask with ChangeNotifier {
   String get queueKey => '${_snapshot['source']}@$id';
   ComicType get comicType => ComicType(_snapshot['comicType']);
   String get title =>
-      _snapshot['comic']?['title'] ?? _snapshot['comicTitle'] ?? 'Loading...';
+      _snapshot['comic']?['title'] ?? _snapshot['comicTitle'] ?? 'Loading...'.tl;
   String? get cover => _snapshot['cover'] ?? _snapshot['comic']?['cover'];
-  String get message => _snapshot['message'] ?? 'Paused';
+
+  String get message {
+    final status = _snapshot['message'] as String? ?? 'Paused';
+    const cleanup = 'Cleanup pending: ';
+    const retry = '. Resume to retry.';
+    if (status.startsWith(cleanup) && status.endsWith(retry)) {
+      return 'Cleanup pending: @error. Resume to retry.'.tlParams({
+        'error': status.substring(cleanup.length, status.length - retry.length),
+      });
+    }
+    const error = 'Error: ';
+    if (status.startsWith(error)) {
+      return 'Error: @error'.tlParams({'error': status.substring(error.length)});
+    }
+    // The queue persists these stages in English, alongside numeric progress.
+    return switch (status) {
+      'Paused' ||
+      'Downloading...' ||
+      'Downloading archive...' ||
+      'Extracting archive...' ||
+      'Cleaning up cancelled download...' ||
+      'Fetching image list...' ||
+      'Saving files...' => status.tl,
+      _ => status,
+    };
+  }
+
   bool get isError => _snapshot['_error'] == true;
   bool get isPaused => _snapshot['_running'] != true;
   int get speed => (_snapshot['_speed'] as num?)?.toInt() ?? 0;

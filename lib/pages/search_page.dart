@@ -780,7 +780,7 @@ class _SearchHistoryState extends State<_SearchHistory> {
                   ),
                 if (!entry.isLegacy && !entry.isAggregate)
                   Text(
-                    'P${entry.page}',
+                    'P@page'.tlParams({'page': entry.page}),
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
               ],

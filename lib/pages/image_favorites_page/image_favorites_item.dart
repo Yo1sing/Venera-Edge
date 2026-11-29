@@ -167,7 +167,11 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
     bool isSelected = widget.selectedImageFavorites[image] ?? false;
     int curPage = image.page;
     String pageText = curPage == firstPage
-        ? '@a Cover'.tlParams({"a": context.comicText(image.epName)})
+        ? '@a Cover'.tlParams({
+            "a": image.epName.isEmpty
+                ? 'E@ep'.tlParams({'ep': image.ep})
+                : context.comicText(image.epName),
+          })
         : curPage.toString();
 
     return InkWell(
@@ -269,11 +273,14 @@ class _ImageFavoritesItemState extends State<_ImageFavoritesItem> {
         break;
       }
     }
-    var comicSource = ComicSource.find(widget.imageFavoritesComic.sourceKey);
+    final sourceKey = widget.imageFavoritesComic.sourceKey;
+    final sourceName = sourceKey == 'local'
+        ? 'Local'.tl
+        : ComicSource.find(sourceKey)?.name ?? 'Unknown'.tl;
     return Row(
       children: [
         Text(
-          "$time | ${comicSource?.name ?? "Unknown"}",
+          "$time | $sourceName",
           textAlign: TextAlign.left,
           style: const TextStyle(
             fontSize: 12.0,

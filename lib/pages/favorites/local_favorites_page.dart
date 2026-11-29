@@ -968,8 +968,8 @@ class _ReorderComicsPageState extends State<_ReorderComicsPage> {
             e.author,
             e.tags,
             type == 'detailed'
-                ? "${e.time} | ${comicSource?.name ?? "Unknown"}"
-                : "${e.type.comicSource?.name ?? "Unknown"} | ${e.time}",
+                ? "${e.time} | ${e.sourceName}"
+                : "${e.sourceName} | ${e.time}",
             comicSource?.key ??
                 (e.type == ComicType.local ? "local" : "Unknown"),
             null,

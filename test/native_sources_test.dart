@@ -126,7 +126,7 @@ void main() {
           await File('${directory.path}/appdata.json').writeAsString(
             jsonEncode({
               'settings': {
-                'language': 'en-US',
+                'language': 'zh-CN',
                 'proxy': 'direct',
                 'comicSourceListUrls': [
                   '$base/primary.json',
@@ -151,7 +151,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byIcon(Icons.add_circle_outline));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Link'));
+        await tester.tap(find.text('Link'.tl));
         await waitFor(find.text('Beta'));
         await waitFor(find.byIcon(Icons.refresh).at(1));
         await tester.pumpAndSettle();
@@ -163,10 +163,12 @@ void main() {
         await tester.tap(primary);
         await tester.pump();
         expect(find.text('Beta'), findsNothing);
-        expect(find.text('Add selected (1)'), findsOneWidget);
-        await tester.tap(find.text('Select All'));
+        Finder addSelected(int count) =>
+            find.text('Add selected (@n)'.tlParams({'n': count}));
+        expect(addSelected(1), findsOneWidget);
+        await tester.tap(find.text('Select All'.tl));
         await tester.pump();
-        expect(find.text('Add selected (2)'), findsOneWidget);
+        expect(addSelected(2), findsOneWidget);
 
         await tester.tap(primary);
         await tester.pumpAndSettle();
@@ -183,18 +185,19 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Alpha mirror'));
         await tester.pump();
-        await tester.tap(find.text('Add selected (2)'));
-        await waitFor(find.text('Unable to add comic sources'));
+        await tester.tap(addSelected(2));
+        await waitFor(find.text('Unable to add comic sources'.tl));
         await tester.pumpAndSettle();
+        expect(find.textContaining('Beta\n漫画源下载失败（HTTP 404）'), findsOneWidget);
         expect(downloads, ['/beta.js', '/mirror.js']);
         expect(models.ComicSource.all().map((source) => source.key), ['alpha']);
 
-        await tester.tap(find.text('OK'));
+        await tester.tap(find.text('OK'.tl));
         await tester.pumpAndSettle();
-        expect(find.byTooltip('Added'), findsNWidgets(2));
+        expect(find.byTooltip('Added'.tl), findsNWidgets(2));
         failBeta = false;
-        await tester.tap(find.text('Add selected (1)'));
-        await waitFor(find.text('Add selected (0)'));
+        await tester.tap(addSelected(1));
+        await waitFor(addSelected(0));
         expect(downloads, ['/beta.js', '/mirror.js', '/beta.js']);
         expect(models.ComicSource.all().map((source) => source.key), [
           'alpha',
@@ -268,6 +271,17 @@ void main() {
       final cancellation = HttpCancellation();
       final cancelUpdate = HttpCancellation();
       try {
+        Matcher sourceError(String message) => throwsA(
+          isA<AnyhowException>().having(
+            (error) => error.message.split('\n\nStack backtrace:').first,
+            'native message',
+            message,
+          ),
+        );
+        await expectLater(
+          manager.installUrl(url: 'file:///sample.js', cancellation: cancellation),
+          sourceError('Source URL must use HTTP or HTTPS'),
+        );
         final installed = jsonDecode(
           await manager.installUrl(
             url: '$base/native.js',
@@ -318,7 +332,7 @@ void main() {
         status = 500;
         await expectLater(
           manager.update(key: 'native', cancellation: cancellation),
-          throwsA(anything),
+          sourceError('Source download failed: HTTP 500'),
         );
         status = 200;
         code = 'invalid';

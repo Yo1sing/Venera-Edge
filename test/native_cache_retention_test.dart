@@ -5,6 +5,8 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:venera_edge/components/choice_dropdown.dart';
+import 'package:venera_edge/components/components.dart'
+    show showInputDialog, showLoadingDialog;
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/pages/settings/settings_page.dart';
@@ -61,5 +63,41 @@ void main() {
       expect(saved['settings']['cacheRetentionDays'], value);
     }
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('cache dialogs use the selected app language', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        localizationsDelegates: [PrismLocalizations.delegate],
+        home: Scaffold(),
+      ),
+    );
+    final context = tester.element(find.byType(Scaffold));
+    for (final (language, loading, confirm, invalid) in [
+      ('zh-CN', '正在加载', '确认', '输入无效'),
+      ('zh-TW', '正在載入', '確認', '輸入無效'),
+      ('en-US', 'Loading', 'Confirm', 'Invalid input'),
+    ]) {
+      appdata.settings['language'] = language;
+      final progress = showLoadingDialog(context);
+      await tester.pump();
+      expect(find.text(loading), findsOneWidget);
+      progress.close();
+      await tester.pumpAndSettle();
+
+      final input = showInputDialog(
+        context: context,
+        title: 'Set Cache Limit'.tl,
+        inputValidator: RegExp(r'^\d+$'),
+        onConfirm: (_) => null,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(confirm));
+      await tester.pumpAndSettle();
+      expect(find.text(invalid), findsOneWidget);
+      Navigator.of(context).pop();
+      await tester.pumpAndSettle();
+      await input;
+    }
   });
 }

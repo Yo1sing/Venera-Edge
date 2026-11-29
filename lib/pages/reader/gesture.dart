@@ -335,7 +335,7 @@ class _ReaderGestureDetectorState extends State<_ReaderGestureDetector> {
       if (image != null) {
         await writeImageToClipboard(image);
       } else if (mounted) {
-        context.showMessage(message: "No Image");
+        context.showMessage(message: "No Image".tl);
       }
     } catch (error) {
       if (mounted) context.showMessage(message: error.toString());
@@ -349,7 +349,7 @@ class _ReaderGestureDetectorState extends State<_ReaderGestureDetector> {
       var filetype = detectFileType(image);
       saveFile(filename: "image${filetype.ext}", data: image);
     } else {
-      context.showMessage(message: "No Image");
+      context.showMessage(message: "No Image".tl);
     }
   }
 }

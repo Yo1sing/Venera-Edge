@@ -83,9 +83,9 @@ class _ExploreSettingsState extends State<ExploreSettings> {
           settingKey: "autoAddLanguageFilter",
           optionTranslation: {
             'none': "None".tl,
-            'chinese': "Chinese",
-            'english': "English",
-            'japanese': "Japanese",
+            'chinese': "Chinese".tl,
+            'english': "English".tl,
+            'japanese': "Japanese".tl,
           },
         ).toSliver(),
         SelectSetting(

@@ -8,6 +8,7 @@ import 'package:venera_edge/foundation/log.dart';
 import 'package:venera_edge/src/rust/api/media.dart' as media;
 import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/pages/follow_updates_page.dart';
+import 'package:venera_edge/utils/translations.dart';
 
 import 'app.dart';
 import 'comic_source/comic_source.dart';
@@ -72,12 +73,16 @@ class FavoriteItem implements Comic {
   @override
   String get cover => coverPath;
 
+  String get sourceName => type == ComicType.local
+      ? 'Local'.tl
+      : type.comicSource?.name ?? 'Unknown'.tl;
+
   @override
   String get description {
     var time = this.time.substring(0, 10);
     return appdata.settings['comicDisplayMode'] == 'detailed'
-        ? "$time | ${type == ComicType.local ? 'local' : type.comicSource?.name ?? "Unknown"}"
-        : "${type.comicSource?.name ?? "Unknown"} | $time";
+        ? "$time | $sourceName"
+        : "$sourceName | $time";
   }
 
   @override
@@ -181,8 +186,7 @@ class FavoriteItemWithUpdateInfo extends FavoriteItem {
 
   @override
   String get description {
-    var updateTime = this.updateTime ?? "Unknown";
-    var sourceName = type.comicSource?.name ?? "Unknown";
+    var updateTime = this.updateTime ?? 'Unknown'.tl;
     return "$updateTime | $sourceName";
   }
 

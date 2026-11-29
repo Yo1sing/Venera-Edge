@@ -57,7 +57,7 @@ class ComicSourcePage extends StatelessWidget {
     } catch (error) {
       if (cancelled || isActive?.call() == false) return;
       if (!showLoading) rethrow;
-      App.rootContext.showMessage(message: error.toString());
+      App.rootContext.showMessage(message: _sourceError(error));
     } finally {
       controller?.close();
       if (cancellation == null) token.dispose();
@@ -345,7 +345,7 @@ class _BodyState extends State<_Body> {
       );
       App.forceRebuild();
     } catch (error, stack) {
-      if (mounted) context.showMessage(message: error.toString());
+      if (mounted) context.showMessage(message: _sourceError(error));
       Log.error('Add comic source', error, stack);
     } finally {
       _operations.remove(cancellation);
@@ -364,9 +364,57 @@ typedef _CatalogSource = ({
 });
 typedef _SourceBinding = ({String? library, String? url, String? fileName});
 
-String _sourceError(Object error) => error is AnyhowException
-    ? error.message.split('\n\nStack backtrace:').first
-    : error.toString();
+final _sourceHttpStatus = RegExp(r'^Source download failed: HTTP (\d{3})$');
+
+String _sourceError(Object error) {
+  if (error is! AnyhowException) return error.toString();
+  final summary = error.message.split('\n\nStack backtrace:').first;
+  return _sourceDownloadErrorText(summary) ?? summary;
+}
+
+String? _sourceDownloadErrorText(String text) {
+  if (text == 'Source URL must use HTTP or HTTPS') return text.tl;
+  final status = _sourceHttpStatus.firstMatch(text)?[1];
+  return status == null
+      ? null
+      : 'Source download failed: HTTP @status'.tlParams({'status': status});
+}
+
+String _storedSourceError(String record) {
+  // Update results persist either a Rust message or "source: AnyhowException(...)".
+  String unwrap(String text) {
+    const prefix = 'AnyhowException(';
+    if (!text.startsWith(prefix) || !text.endsWith(')')) return text;
+    return text
+        .substring(prefix.length, text.length - 1)
+        .split('\n\nStack backtrace:')
+        .first;
+  }
+
+  String? translateEntry(String entry) {
+    final direct = _sourceDownloadErrorText(entry);
+    if (direct != null) return direct;
+    final delimiter = entry.indexOf(': ');
+    if (delimiter < 0) return null;
+    final name = entry.substring(0, delimiter);
+    final detail = _sourceDownloadErrorText(
+      unwrap(entry.substring(delimiter + 2)),
+    );
+    return detail == null ? null : '$name: $detail';
+  }
+
+  final summary = unwrap(record);
+  final direct = translateEntry(summary);
+  if (direct != null) return direct;
+  if (summary.contains('\n')) {
+    final lines = summary.split('\n');
+    final translated = lines
+        .map((line) => translateEntry(line) ?? line)
+        .join('\n');
+    if (translated != summary) return translated;
+  }
+  return record;
+}
 
 class _ComicSourceList extends StatefulWidget {
   const _ComicSourceList({this.sourceKey});
@@ -1406,7 +1454,9 @@ class _CheckUpdatesButtonState extends State<_CheckUpdatesButton> {
           },
         );
       } catch (e) {
-        if (mounted && !cancelled) context.showMessage(message: e.toString());
+        if (mounted && !cancelled) {
+          context.showMessage(message: _sourceError(e));
+        }
       } finally {
         loadingController.close();
         _updating = null;
@@ -1491,7 +1541,9 @@ class _SourceUpdateSettings extends StatelessWidget {
                         builder: (context) => AlertDialog(
                           title: Text('Source update errors'.tl),
                           scrollable: true,
-                          content: SelectableText(errors.join('\n\n')),
+                          content: SelectableText(
+                            errors.map(_storedSourceError).join('\n\n'),
+                          ),
                           actions: [
                             TextButton(
                               onPressed: context.pop,
@@ -1522,7 +1574,9 @@ class _CallbackSetting extends StatefulWidget {
 class _CallbackSettingState extends State<_CallbackSetting> {
   String get key => widget.setting.key;
 
-  String get buttonText => widget.setting.value['buttonText'] ?? "Click";
+  String get buttonText =>
+      (widget.setting.value['buttonText'] as String?)?.ts(widget.sourceKey) ??
+      'Click'.tl;
 
   String get title => widget.setting.value['title'] ?? key;
 
@@ -1552,7 +1606,7 @@ class _CallbackSettingState extends State<_CallbackSetting> {
       trailing: Button.normal(
         onPressed: onClick,
         isLoading: isLoading,
-        child: Text(buttonText.ts(widget.sourceKey)),
+        child: Text(buttonText),
       ).fixHeight(32),
     );
   }

@@ -461,20 +461,18 @@ class LocalManager with ChangeNotifier {
           LocalFavoritesManager().initCounts();
           HistoryManager().notifyExternalChanges();
         }
-        final errors = result['errors'] as List;
+        final errors = (result['errors'] as List).cast<Map<String, dynamic>>();
         if (errors.isNotEmpty) {
-          final message = errors
-              .map((error) {
-                final target = error['path'] ?? error['id'];
-                return target == null
-                    ? '${error['error']}'
-                    : '$target\n${error['error']}';
-              })
-              .join('\n');
-          Log.error('Local Comics', message);
+          String messages({required bool localized}) => errors.map((error) {
+            final target = error['path'] ?? error['id'];
+            final raw = error['error'] as String;
+            final detail = localized ? _localOperationError(raw) : raw;
+            return target == null ? detail : '$target\n$detail';
+          }).join('\n');
+          Log.error('Local Comics', messages(localized: false));
           if (showProgress) {
             controller?.close();
-            App.rootContext.showMessage(message: message);
+            App.rootContext.showMessage(message: messages(localized: true));
           }
         }
         final export = result['export_path'] as String?;
@@ -538,6 +536,23 @@ class LocalManager with ChangeNotifier {
     });
     return (result['removed'] as List).isNotEmpty;
   }
+}
+
+String _localOperationError(String error) {
+  if (error == 'No images found in comic directory') return error.tl;
+  const emptyChapter = 'Chapter has no images: ';
+  if (error.startsWith(emptyChapter)) {
+    return 'Chapter has no images: @path'.tlParams({
+      'path': error.substring(emptyChapter.length),
+    });
+  }
+  const nestedChapter = 'Nested chapter directory: ';
+  if (error.startsWith(nestedChapter)) {
+    return 'Nested chapter directory: @path'.tlParams({
+      'path': error.substring(nestedChapter.length),
+    });
+  }
+  return error;
 }
 
 enum LocalSortType {

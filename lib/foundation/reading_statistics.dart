@@ -7,12 +7,14 @@ import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/src/rust/api/reading_statistics.dart' as backend;
 import 'package:venera_edge/utils/data_sync.dart';
+import 'package:venera_edge/utils/translations.dart';
 
 String formatReadingDuration(int seconds) {
-  if (seconds < 60) return '${seconds}s';
+  if (seconds < 60) return "$seconds${'s'.tl}";
   final hours = seconds ~/ 3600;
   final minutes = (seconds % 3600) ~/ 60;
-  return hours == 0 ? '${minutes}m' : '${hours}h ${minutes}m';
+  final minuteText = "$minutes${'m'.tl}";
+  return hours == 0 ? minuteText : "$hours${'h'.tl} $minuteText";
 }
 
 String _dayKey(DateTime date) =>
