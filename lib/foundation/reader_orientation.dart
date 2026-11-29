@@ -52,6 +52,9 @@ class ReaderOrientationSession {
   static Timer? _release;
 
   _OrientationSnapshot? _entry;
+  ReaderOrientationSession? _previous;
+  _OrientationSnapshot? _previousState;
+  bool _closed = false;
   bool _changed = false;
   ReaderOrientationBehavior _behavior = ReaderOrientationBehavior.keepAfterExit;
   ReaderOrientationMode mode = ReaderOrientationMode.automatic;
@@ -84,6 +87,8 @@ class ReaderOrientationSession {
     // During a route replacement the outgoing reader can be disposed after the
     // incoming reader opens. Inherit its baseline rather than its temporary lock.
     final outgoing = _active;
+    _previous = outgoing;
+    if (outgoing != null) _previousState = await _capture();
     final baseline =
         outgoing?._behavior == ReaderOrientationBehavior.keepAfterExit
         ? null
@@ -93,7 +98,7 @@ class ReaderOrientationSession {
     _release = null;
     final pending = _restoring ?? baseline;
     _restoring = null;
-    final entry = _entry = pending ?? await _capture();
+    final entry = _entry = pending ?? _previousState ?? await _capture();
     _behavior = ReaderOrientationBehavior.current;
     mode = entry.mode;
     if (_behavior.remembers) {
@@ -149,8 +154,21 @@ class ReaderOrientationSession {
   }
 
   Future<void> close() => _enqueue(() async {
+    _closed = true;
     if (_active != this) return;
-    _active = null;
+    // A link can push another reader without disposing the previous one.
+    // Skip any routes disposed in the meantime (e.g. a route replacement).
+    var previous = _previous;
+    var previousState = _previousState;
+    while (previous != null && previous._closed) {
+      previousState = previous._previousState;
+      previous = previous._previous;
+    }
+    _active = previous;
+    if (previous != null && previousState != null) {
+      await _request(previousState.requested);
+      return;
+    }
     final entry = _entry;
     if (entry == null || _behavior == ReaderOrientationBehavior.keepAfterExit) {
       return;

@@ -120,15 +120,11 @@ class _SearchPageState extends State<SearchPage> {
 
   bool canHandleUrl(String text) {
     if (!text.isURL) return false;
-    for (var source in ComicSource.all()) {
-      if (source.linkHandler != null) {
-        var uri = Uri.parse(text);
-        if (source.linkHandler!.domains.contains(uri.host)) {
-          return true;
-        }
-      }
-    }
-    return false;
+    final uri = Uri.tryParse(text);
+    return uri != null &&
+        ComicSource.all().any(
+          (source) => source.linkHandler?.matchesHost(uri.host) ?? false,
+        );
   }
 
   void findSuggestions() {

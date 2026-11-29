@@ -106,13 +106,6 @@ abstract class ImageDownloader {
     null,
   );
 
-  static void cancelAllLoadingImages() {
-    for (final stream in _loadingImages.values.toList()) {
-      stream.cancel();
-    }
-    _loadingImages.clear();
-  }
-
   static Stream<ImageDownloadProgress> loadComicImage(
     String imageKey,
     String? sourceKey,

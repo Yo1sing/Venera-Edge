@@ -119,10 +119,35 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   }
 
   ReaderOrientationSession? _orientation;
+  static _ReaderScaffoldState? _systemUiOwner;
+
+  void _applySystemUi() {
+    final reader = context.reader;
+    final showBars = _isOpen || appdata.settings.getReaderSetting(
+      reader.cid, reader.type.sourceKey, 'showSystemStatusBar',
+    ) == true;
+    SystemChrome.setEnabledSystemUIMode(
+      showBars ? SystemUiMode.edgeToEdge : SystemUiMode.immersive,
+    );
+  }
+
+  void _releaseSystemUi() {
+    if (_systemUiOwner != this) return;
+    _systemUiOwner = null;
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) ?? true) {
+      if (_systemUiOwner != this) {
+        _systemUiOwner = this;
+        _applySystemUi();
+      }
+    } else {
+      _releaseSystemUi();
+    }
     if (App.isAndroid && _orientation == null) {
       final reader = context.reader;
       final session = _orientation = ReaderOrientationSession(
@@ -137,6 +162,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
 
   @override
   void dispose() {
+    _releaseSystemUi();
     unawaited(_orientation?.close());
     _flashTimer?.cancel();
     sliderFocus.dispose();
@@ -144,18 +170,10 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
   }
 
   void openOrClose() {
-    if (!_isOpen) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    } else {
-      if (!appdata.settings['showSystemStatusBar']) {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersive);
-      } else {
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-      }
-    }
     setState(() {
       _isOpen = !_isOpen;
     });
+    if (_systemUiOwner == this) _applySystemUi();
   }
 
   void update() {
@@ -862,7 +880,7 @@ class _ReaderScaffoldState extends State<_ReaderScaffold> {
           if (key == 'readerMode' || key == 'readerWaterfall') {
             setFloatingButton(0);
           }
-          if (key == "enableTurnPageByVolumeKey") {
+          if (key == "enableTurnPageByVolumeKey" && context.reader.isCurrentReader) {
             if (appdata.settings.getReaderSetting(
               context.reader.cid,
               context.reader.type.sourceKey,

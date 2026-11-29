@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';
+import 'package:venera_edge/components/components.dart'
+    show NavigatorHostVisibility;
 import 'package:venera_edge/components/window_frame.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
@@ -20,6 +22,7 @@ import 'package:venera_edge/foundation/image_provider/reader_image.dart';
 import 'package:venera_edge/foundation/js_engine.dart';
 import 'package:venera_edge/foundation/local.dart';
 import 'package:venera_edge/foundation/read_later.dart';
+import 'package:venera_edge/pages/comic_details_page/comic_page.dart';
 import 'package:venera_edge/pages/reader/reader.dart';
 import 'package:venera_edge/pages/settings/settings_page.dart';
 import 'package:venera_edge/src/rust/api/local.dart';
@@ -53,6 +56,21 @@ void main() {
     await appdata.saveData(false);
     await AppTranslation.init();
     await JsEngine().init();
+    final sources = await Directory(
+      '${root.path}/comic_source',
+    ).create(recursive: true);
+    await File('${sources.path}/gallery.js').writeAsString('''
+      class Gallery extends ComicSource {
+        name='Gallery'; key='gallery'; version='1.0.0';
+        comic={
+          loadInfo: async id=>{
+            if (id.startsWith('slow') && !globalThis.fast) await new Promise(r=>globalThis.releaseLoad=r);
+            return {title:id,cover:globalThis.imageUrl,tags:{},chapters:{first:{a:'A'},second:{b:'B'}}};
+          },
+          loadEp: (id,ep)=>({images:Array.from({length:6},(_,i)=>globalThis.imageUrl+'?page='+i)})
+        };
+      }
+    ''');
     await ComicSourceManager().init();
     await LocalManager().init();
     await LocalFavoritesManager().init();
@@ -474,6 +492,182 @@ void main() {
       await show(const SizedBox());
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'page links survive a covered detail, clamp the image, and open once',
+    (tester) async {
+      final bytes = await File(
+        '${LocalManager().path}/book/a/1.png',
+      ).readAsBytes();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        request.response.headers.contentType = ContentType('image', 'png');
+        request.response.add(bytes);
+        await request.response.close();
+      });
+      addTearDown(() => server.close(force: true));
+      JsEngine().runCode(
+        "globalThis.imageUrl='http://127.0.0.1:${server.port}/page'",
+      );
+      appdata.settings['readerMode'] = 'galleryLeftToRight';
+      appdata.settings['readerTwoPageSpread'] = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      for (final name in ['flutter_memory_info', 'window_manager']) {
+        final channel = MethodChannel(name);
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async => call.method == 'isMaximized' ? false : null,
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+      final rootNav = App.rootNavigatorKey;
+      final nested = GlobalKey<NavigatorState>();
+      final readers = find.byType(Reader);
+      Future<void> until(String label, bool Function() ready) async {
+        for (var i = 0; i < 150; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+          if (ready()) return;
+        }
+        fail('Timed out waiting for $label');
+      }
+
+      void push(GlobalKey<NavigatorState> navigator, Widget child) {
+        unawaited(
+          navigator.currentState!.push(
+            MaterialPageRoute<void>(builder: (_) => child),
+          ),
+        );
+      }
+
+      Future<dynamic> waitForReader(String id) async {
+        await until(
+          id,
+          () =>
+              readers.evaluate().length == 1 &&
+              tester.widget<Reader>(readers).cid == id &&
+              (tester.state(readers) as dynamic).images?.length == 6,
+        );
+        await tester.pumpAndSettle();
+        return tester.state(readers);
+      }
+
+      Future<void> pendingDetails(String id) async {
+        JsEngine().runCode('globalThis.releaseLoad=null');
+        push(
+          nested,
+          ComicPage(id: id, sourceKey: 'gallery', initialReaderPage: 999),
+        );
+        await until(
+          'pending $id',
+          () =>
+              JsEngine().runCode('typeof globalThis.releaseLoad') == 'function',
+        );
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: rootNav,
+          localizationsDelegates: const [PrismLocalizations.delegate],
+          builder: (_, child) => Material(child: WindowFrame(child!)),
+          home: Builder(
+            builder: (context) => NavigatorHostVisibility(
+              isCurrent: ModalRoute.isCurrentOf(context) ?? true,
+              child: Navigator(
+                key: nested,
+                onGenerateRoute: (_) =>
+                    MaterialPageRoute<void>(builder: (_) => const Scaffold()),
+              ),
+            ),
+          ),
+        ),
+      );
+      try {
+        final info = await ComicSource.find('gallery')!.loadComicInfo!(
+          'previous',
+        );
+        final saved = History.fromModel(
+          model: info.data,
+          group: 2,
+          ep: 1,
+          page: 1,
+        )..id = 'slow-open';
+        App.history.addHistory(saved);
+        await pendingDetails('slow-open');
+        unawaited(
+          rootNav.currentState!.push(
+            PageRouteBuilder<void>(
+              opaque: false,
+              pageBuilder: (_, _, _) => const Center(child: Text('Covered')),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 350));
+        JsEngine().runCode('globalThis.releaseLoad()');
+        await until(
+          'loaded hidden detail',
+          () =>
+              find.text('slow-open', skipOffstage: false).evaluate().isNotEmpty,
+        );
+        expect(find.byType(Reader, skipOffstage: false), findsNothing);
+        rootNav.currentState!.pop();
+        final original = await waitForReader('slow-open');
+        expect(original.chapter, 1);
+        expect(original.history.group, 1);
+        expect(original.currentSourcePage, 6);
+        expect(original.twoPageSpread, true);
+        JsEngine().runCode('globalThis.fast=true');
+        push(
+          rootNav,
+          const ComicPage(
+            id: 'slow-open',
+            sourceKey: 'gallery',
+            initialReaderPage: 3,
+          ),
+        );
+        await until(
+          'second detail',
+          () => find.byType(Reader, skipOffstage: false).evaluate().length == 2,
+        );
+        final second = await waitForReader('slow-open');
+        expect(second.currentSourcePage, 3);
+        expect(original.isCurrentReader, false);
+        expect(second.toChapter(2), true);
+        await until('second group recorded', () => second.history.group == 2);
+        expect(second.history.readEpisode, containsAll(['1-1', '2-1']));
+        rootNav.currentState!.pop();
+        await tester.pumpAndSettle();
+        expect(readers, findsNothing);
+        History? stored() =>
+            App.history.find('slow-open', ComicType.fromKey('gallery'));
+        rootNav.currentState!.pop();
+        await tester.pumpAndSettle();
+        expect(tester.state(readers), same(original));
+        expect(original.isCurrentReader, true);
+        expect(original.currentSourcePage, 6);
+        await until(
+          'lower reader resumed',
+          () => original.history.readEpisode.contains('2-1'),
+        );
+        expect(original.history.readEpisode, containsAll(['1-1', '2-1']));
+        rootNav.currentState!.pop();
+        await tester.pumpAndSettle();
+        expect(readers, findsNothing);
+        await until('original page saved', () => stored()?.page == 6);
+        expect(stored()?.readEpisode, containsAll(['1-1', '2-1']));
+
+        JsEngine().runCode('globalThis.fast=false');
+        await pendingDetails('slow-cancel');
+        nested.currentState!.pop();
+        await tester.pumpAndSettle();
+        JsEngine().runCode('globalThis.releaseLoad()');
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.byType(Reader, skipOffstage: false), findsNothing);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+      }
     },
   );
 }

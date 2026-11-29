@@ -695,6 +695,10 @@ class LinkHandler {
   final String? Function(String url) linkToId;
 
   const LinkHandler(this.domains, this.linkToId);
+
+  bool matchesHost(String host) =>
+      host.isNotEmpty &&
+      domains.any((domain) => domain.toLowerCase() == host.toLowerCase());
 }
 
 class ArchiveDownloader {

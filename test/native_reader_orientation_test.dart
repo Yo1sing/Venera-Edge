@@ -148,6 +148,27 @@ void main() {
   );
 
   test(
+    'a stacked reader restores the previous reader and its controls',
+    () async {
+      behavior(ReaderOrientationBehavior.sessionOnly);
+      final original = ReaderOrientationSession('source', 'first');
+      await original.open();
+      await original.rotate();
+      final linked = ReaderOrientationSession('source', 'linked');
+      await linked.open();
+      await linked.rotate();
+      await linked.rotate();
+      expect(requested, 11);
+      await linked.close();
+      expect(requested, 12);
+      await original.rotate();
+      expect(requested, 11);
+      await original.close();
+      await waitForRestore(-1);
+    },
+  );
+
+  test(
     'remembers different comics, reloads local records, and switches to shared memory',
     () async {
       behavior(ReaderOrientationBehavior.rememberPerComic);

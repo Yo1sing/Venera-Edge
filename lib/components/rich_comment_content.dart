@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher_string.dart';
+import 'package:venera_edge/components/components.dart' show SideBarRoute;
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/image_provider/cached_image.dart';
 import 'package:venera_edge/utils/app_links.dart';
@@ -94,20 +95,24 @@ class _Tag {
       if (link != null && link.isURL) {
         recognizer = TapGestureRecognizer()
           ..onTap = () {
-            handleLink(link);
+            handleLink(context, link);
           };
       }
     }
     return TextSpan(text: s.text, style: style, recognizer: recognizer);
   }
 
-  static void handleLink(String link) async {
-    if (link.isURL) {
-      if (await handleAppLink(Uri.parse(link))) {
-        Navigator.of(App.rootContext).maybePop();
-      } else {
-        launchUrlString(link);
+  static Future<void> handleLink(BuildContext context, String link) async {
+    if (!link.isURL) return;
+    final from = ModalRoute.of(context);
+    if (await handleAppLink(Uri.parse(link))) {
+      // Dismiss just the comments panel. The linked detail may now be the
+      // top route on this same navigator, above a reader or another detail.
+      if (from is SideBarRoute && from.isActive) {
+        from.navigator?.removeRoute(from);
       }
+    } else {
+      await launchUrlString(link);
     }
   }
 }
@@ -184,9 +189,15 @@ class _RichCommentContentState extends State<RichCommentContent> {
             var attributes = <String, String>{};
             for (var k = 1; k < splits.length; k++) {
               var attr = splits[k];
-              var attrSplits = attr.split('=');
-              if (attrSplits.length == 2) {
-                attributes[attrSplits[0]] = attrSplits[1].replaceAll('"', '');
+              final separator = attr.indexOf('=');
+              if (separator > 0) {
+                var value = attr.substring(separator + 1);
+                if (value.length >= 2 &&
+                    (value.startsWith('"') || value.startsWith("'")) &&
+                    value.endsWith(value[0])) {
+                  value = value.substring(1, value.length - 1);
+                }
+                attributes[attr.substring(0, separator)] = value;
               }
             }
             const acceptedTags = [
@@ -263,7 +274,7 @@ class _RichCommentContentState extends State<RichCommentContent> {
               style: ts.withColor(context.colorScheme.primary),
               recognizer: TapGestureRecognizer()
                 ..onTap = () {
-                  _Tag.handleLink(url);
+                  _Tag.handleLink(context, url);
                 },
             ),
           );
@@ -307,7 +318,7 @@ class _RichCommentContentState extends State<RichCommentContent> {
               if (e.link != null) {
                 image = InkWell(
                   onTap: () {
-                    _Tag.handleLink(e.link!);
+                    _Tag.handleLink(context, e.link!);
                   },
                   child: image,
                 );

@@ -52,6 +52,7 @@ class ComicPage extends StatefulWidget {
     this.cover,
     this.title,
     this.heroID,
+    this.initialReaderPage,
   });
 
   final String id;
@@ -63,6 +64,9 @@ class ComicPage extends StatefulWidget {
   final String? title;
 
   final int? heroID;
+
+  /// One-based image number from an external gallery page link.
+  final int? initialReaderPage;
 
   @override
   State<ComicPage> createState() => _ComicPageState();
@@ -80,9 +84,11 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
   bool isDownloaded = false;
 
   bool showFAB = false;
+  bool _openedLinkPage = false;
 
   @override
   void onReadEnd() {
+    if (!mounted) return;
     history ??= HistoryManager().find(
       widget.id,
       ComicType.fromKey(widget.sourceKey),
@@ -176,6 +182,26 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
 
   @override
   Widget buildContent(BuildContext context, ComicDetails data) {
+    final page = widget.initialReaderPage;
+    if (!_openedLinkPage &&
+        page != null &&
+        page > 0 &&
+        ModalRoute.isCurrentOf(context) == true &&
+        NavigatorHostVisibility.isCurrentOf(context)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            _openedLinkPage ||
+            ModalRoute.of(context)?.isCurrent != true) {
+          return;
+        }
+        // The details route may be current inside the home navigator while
+        // the root navigator is presenting authentication or another reader.
+        final host = ModalRoute.of(Navigator.of(context).context);
+        if (host != null && !host.isCurrent) return;
+        _openedLinkPage = true;
+        read(1, page);
+      });
+    }
     return Scaffold(
       floatingActionButton: showFAB
           ? FloatingActionButton(
@@ -250,6 +276,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
     // Some sources may not set isFavorite reliably when multi-folder is enabled
     if (comicSource.favoriteData?.loadFolders != null && comicSource.isLogged) {
       var res = await comicSource.favoriteData!.loadFolders!(comic.id);
+      if (!mounted) return;
       if (!res.error) {
         if (res.subData is List) {
           var list = List<String>.from(res.subData);

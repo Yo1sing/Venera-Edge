@@ -25,7 +25,6 @@ import 'package:venera_edge/foundation/comic_source/comic_source.dart';
 import 'package:venera_edge/foundation/comic_type.dart';
 import 'package:venera_edge/foundation/consts.dart';
 import 'package:venera_edge/foundation/favorites.dart';
-import 'package:venera_edge/foundation/global_state.dart';
 import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/foundation/image_provider/cached_image.dart';
 import 'package:venera_edge/foundation/image_provider/reader_image.dart';
@@ -539,20 +538,6 @@ class _ReaderState extends State<Reader>
       appdata.settings.getReaderSetting(cid, type.sourceKey, 'readerMode'),
     );
     history = widget.history;
-    if (!appdata.settings.getReaderSetting(
-      cid,
-      type.sourceKey,
-      'showSystemStatusBar',
-    )) {
-      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersive);
-    }
-    if (appdata.settings.getReaderSetting(
-      cid,
-      type.sourceKey,
-      'enableTurnPageByVolumeKey',
-    )) {
-      handleVolumeEvent();
-    }
     setImageCacheSize();
     Future.delayed(const Duration(milliseconds: 200), () {
       LocalFavoritesManager().onRead(cid, type);
@@ -561,9 +546,32 @@ class _ReaderState extends State<Reader>
   }
 
   @override
+  bool isCurrentReader = false;
+  bool _wasCovered = false;
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     initReaderWindow();
+    final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (isCurrentReader != current) {
+      isCurrentReader = current;
+      if (current) {
+        if (appdata.settings.getReaderSetting(
+          cid, type.sourceKey, 'enableTurnPageByVolumeKey',
+        )) {
+          handleVolumeEvent();
+        }
+        if (_wasCovered) {
+          _wasCovered = false;
+          unawaited(Future.microtask(_resumeHistory));
+        }
+      } else {
+        _wasCovered = true;
+        stopVolumeEvent();
+        _flushHistory();
+      }
+    }
   }
 
   void setImageCacheSize() async {
@@ -591,19 +599,12 @@ class _ReaderState extends State<Reader>
     if (isFullscreen) {
       fullscreen();
     }
-    _saveChapterPosition();
+    if (isCurrentReader) _saveChapterPosition();
     autoPageTurningTimer?.cancel();
     focusNode.dispose();
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     stopVolumeEvent();
-    final pendingHistory = _updateHistoryTimer?.isActive == true
-        ? history
-        : null;
-    _updateHistoryTimer?.cancel();
-    Future.microtask(() {
-      if (pendingHistory != null) HistoryManager().addHistory(pendingHistory);
-      DataSync().onDataChanged();
-    });
+    _flushHistory();
+    unawaited(_historyWrites.then((_) => DataSync().onDataChanged()));
     PaintingBinding.instance.imageCache.maximumSizeBytes = 100 << 20;
     disposeReaderWindow();
     super.dispose();
@@ -661,9 +662,37 @@ class _ReaderState extends State<Reader>
     updateHistory();
   }
 
-  /// Prevent multiple history updates in a short time.
-  /// `HistoryManager().addHistoryAsync` is a high-cost operation because it creates a new isolate.
+  /// Debounce page turns, and finish outgoing writes before resuming a reader.
   Timer? _updateHistoryTimer;
+  static Future<void> _historyWrites = Future.value();
+
+  Future<void> _resumeHistory() async {
+    await _historyWrites;
+    if (!mounted || !isCurrentReader) return;
+    final latest = HistoryManager().find(cid, type);
+    if (latest != null) {
+      history?.readEpisode.addAll(latest.readEpisode);
+      if (latest.bookCompleted == true) history?.bookCompleted = true;
+    }
+    if (_hasLoadedChapter) updateHistory();
+  }
+
+  void _persistHistory() {
+    final progress = history!;
+    _historyWrites = _historyWrites
+        .then((_) => HistoryManager().addHistoryAsync(progress))
+        .catchError((Object error, StackTrace stack) {
+          Log.error('Reader history', error, stack);
+        });
+  }
+
+  void _flushHistory() {
+    if (_updateHistoryTimer?.isActive != true) return;
+    _updateHistoryTimer!.cancel();
+    _updateHistoryTimer = null;
+    _saveChapterPosition();
+    _persistHistory();
+  }
 
   int? _loadedChapterSession;
   bool _removedCompletedBook = false;
@@ -686,7 +715,7 @@ class _ReaderState extends State<Reader>
   }
 
   void updateHistory() {
-    if (!_hasLoadedChapter) return;
+    if (!_hasLoadedChapter || !isCurrentReader) return;
     if (!_removedCompletedBook &&
         _atBookEnd &&
         appdata.settings.getReaderSetting(
@@ -723,7 +752,7 @@ class _ReaderState extends State<Reader>
       _updateHistoryTimer?.cancel();
       _updateHistoryTimer = Timer(const Duration(seconds: 1), () {
         _saveChapterPosition();
-        HistoryManager().addHistoryAsync(history!);
+        _persistHistory();
         _updateHistoryTimer = null;
       });
     }
@@ -855,6 +884,7 @@ abstract mixin class _VolumeListener {
 }
 
 abstract mixin class _ReaderLocation {
+  bool get isCurrentReader;
   int _page = 1;
   int? _pendingPage;
   int _chapterSession = 0;
@@ -1016,6 +1046,7 @@ abstract mixin class _ReaderLocation {
       autoPageTurningTimer = Timer.periodic(Duration(seconds: interval), (
         timer,
       ) {
+        if (!isCurrentReader) return;
         final controller = _imageViewController;
         if (controller is _ContinuousModeState) {
           if (!toNextPage() && controller.isAtEnd) timer.cancel();

@@ -9,6 +9,7 @@ import 'package:venera_edge/foundation/log.dart';
 import 'package:venera_edge/foundation/source_update_service.dart';
 import 'package:venera_edge/pages/auth_page.dart';
 import 'package:venera_edge/pages/main_page.dart';
+import 'package:venera_edge/utils/app_links.dart';
 import 'package:venera_edge/utils/io.dart';
 import 'package:venera_edge/utils/prism_localizations.dart';
 import 'package:venera_edge/utils/data_sync.dart';
@@ -83,6 +84,17 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   );
   late (String, String, String, bool) _lastThemeSettings;
   late final Timer _sourceUpdateTimer;
+  late bool _needsInitialAuth;
+  bool _showingAuthRoute = false;
+
+  void _updateLinkReadiness() {
+    final state = WidgetsBinding.instance.lifecycleState;
+    final foreground =
+        !App.isMobile || state == null || state == AppLifecycleState.resumed;
+    setAppLinkNavigationReady(
+      foreground && !_needsInitialAuth && !_showingAuthRoute,
+    );
+  }
 
   void _updateTheme() {
     final current = _themeSettings;
@@ -93,6 +105,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void initState() {
+    _needsInitialAuth = appdata.settings['authorizationRequired'] == true;
+    _updateLinkReadiness();
     _lastThemeSettings = _themeSettings;
     appdata.settings.addListener(_updateTheme);
     App.registerForceRebuild(forceRebuild);
@@ -107,25 +121,28 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    setAppLinkNavigationReady(false);
     _sourceUpdateTimer.cancel();
     WidgetsBinding.instance.removeObserver(this);
     appdata.settings.removeListener(_updateTheme);
     super.dispose();
   }
 
-  bool isAuthPageActive = false;
-
   OverlayEntry? hideContentOverlay;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _updateLinkReadiness();
     if (state == AppLifecycleState.resumed) {
       unawaited(SourceUpdateService.instance.checkWhenDue());
     }
     if (!App.isMobile || !appdata.settings['authorizationRequired']) {
       return;
     }
-    if (state == AppLifecycleState.inactive && hideContentOverlay == null) {
+    final overlay = App.rootNavigatorKey.currentState?.overlay;
+    if (state == AppLifecycleState.inactive &&
+        hideContentOverlay == null &&
+        overlay != null) {
       hideContentOverlay = OverlayEntry(
         builder: (context) {
           return Positioned.fill(
@@ -137,21 +154,24 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
           );
         },
       );
-      Overlay.of(App.rootContext).insert(hideContentOverlay!);
+      overlay.insert(hideContentOverlay!);
     } else if (hideContentOverlay != null &&
         state == AppLifecycleState.resumed) {
       hideContentOverlay!.remove();
       hideContentOverlay = null;
     }
     if (state == AppLifecycleState.hidden &&
-        !isAuthPageActive &&
+        !_needsInitialAuth &&
+        !_showingAuthRoute &&
         !IO.isSelectingFiles) {
-      isAuthPageActive = true;
+      _showingAuthRoute = true;
       App.rootContext.to(
         () => AuthPage(
           onSuccessfulAuth: () {
+            if (!mounted || !_showingAuthRoute) return;
             App.rootContext.pop();
-            isAuthPageActive = false;
+            _showingAuthRoute = false;
+            _updateLinkReadiness();
           },
         ),
       );
@@ -177,10 +197,12 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     Widget home;
-    if (appdata.settings['authorizationRequired']) {
+    if (_needsInitialAuth) {
       home = AuthPage(
         onSuccessfulAuth: () {
-          App.rootContext.toReplacement(() => const MainPage());
+          if (!mounted || !_needsInitialAuth) return;
+          setState(() => _needsInitialAuth = false);
+          _updateLinkReadiness();
         },
       );
     } else {

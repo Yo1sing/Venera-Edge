@@ -42,6 +42,7 @@ class _ReaderImagesState extends State<_ReaderImages> {
   bool _alignEndOnOpen = false;
 
   late _ReaderState reader;
+  final _prefetches = <StreamSubscription<ImageDownloadProgress>>{};
 
   @override
   void initState() {
@@ -52,8 +53,26 @@ class _ReaderImagesState extends State<_ReaderImages> {
 
   @override
   void dispose() {
+    for (final subscription in _prefetches) {
+      unawaited(subscription.cancel());
+    }
     super.dispose();
-    ImageDownloader.cancelAllLoadingImages();
+  }
+
+  void preDownload(int page) {
+    if (page <= 0 || page > reader.images!.length) return;
+    final imageKey = reader.images![page - 1];
+    if (imageKey.startsWith('file://')) return;
+    final stream = ImageDownloader.loadComicImage(
+      imageKey, reader.type.comicSource?.key, reader.cid, reader.eid,
+    );
+    late final StreamSubscription<ImageDownloadProgress> subscription;
+    subscription = stream.listen(
+      null,
+      onError: (Object _) {},
+      onDone: () => _prefetches.remove(subscription),
+    );
+    _prefetches.add(subscription);
   }
 
   Future<void> load() async {
@@ -296,7 +315,7 @@ class _GalleryModeState extends State<_GalleryMode>
       } else if (shouldPreCache) {
         _precacheImage(i + 1, context);
       } else {
-        _preDownloadImage(i + 1, context);
+        context.findAncestorStateOfType<_ReaderImagesState>()!.preDownload(i + 1);
       }
     }
   }
@@ -1064,7 +1083,7 @@ class _ContinuousModeState extends State<_ContinuousMode>
   void cacheImages(int current) {
     for (int i = current + 1; i <= current + preCacheCount; i++) {
       if (i <= reader.maxPage && !cached[i]) {
-        _preDownloadImage(i, context);
+        context.findAncestorStateOfType<_ReaderImagesState>()!.preDownload(i);
         cached[i] = true;
       }
     }
@@ -1553,23 +1572,6 @@ void _precacheImage(int page, BuildContext context) {
     return;
   }
   precacheImage(_createImageProvider(page, context), context);
-}
-
-/// [_preDownloadImage] is used to download the image for the given page.
-/// Prefetch the original image into the backend cache.
-void _preDownloadImage(int page, BuildContext context) {
-  if (page <= 0 || page > context.reader.images!.length) {
-    return;
-  }
-  var reader = context.reader;
-  var imageKey = reader.images![page - 1];
-  if (imageKey.startsWith("file://")) {
-    return;
-  }
-  var cid = reader.cid;
-  var eid = reader.eid;
-  var sourceKey = reader.type.comicSource?.key;
-  ImageDownloader.loadComicImage(imageKey, sourceKey, cid, eid).drain<void>().ignore();
 }
 
 class _SwipeChangeChapterProgress extends StatefulWidget {

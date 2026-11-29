@@ -39,13 +39,16 @@ Future<void> init() async {
   await App.init().wait();
   await SingleInstanceCookieJar.createInstance();
   try {
+    final sourcesReady = JsEngine().init().then(
+      (_) => ComicSourceManager().init(),
+    );
+    if (App.isAndroid) handleLinks(sourcesReady);
     var futures = [
       App.initComponents(),
       SAFTaskWorker().init().wait(),
       AppTranslation.init().wait(),
       TagsTranslation.readData().wait(),
-      JsEngine().init().wait(),
-      ComicSourceManager().init().wait(),
+      sourcesReady.wait(),
       OpenCC.init(),
     ];
     await Future.wait(futures);
@@ -54,7 +57,6 @@ Future<void> init() async {
   }
   CacheManager().setLimitSize(appdata.settings['cacheSize']);
   if (App.isAndroid) {
-    handleLinks();
     handleTextShare();
     try {
       await FlutterDisplayMode.setHighRefreshRate();

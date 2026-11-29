@@ -67,6 +67,23 @@ class NaviPane extends StatefulWidget {
 
 typedef NaviItemTapListener = void Function(int);
 
+/// Whether the route containing the home navigator is visible for navigation.
+class NavigatorHostVisibility extends InheritedWidget {
+  const NavigatorHostVisibility({
+    super.key, required this.isCurrent, required super.child,
+  });
+
+  final bool isCurrent;
+
+  static bool isCurrentOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NavigatorHostVisibility>()
+          ?.isCurrent ?? true;
+
+  @override
+  bool updateShouldNotify(NavigatorHostVisibility oldWidget) =>
+      isCurrent != oldWidget.isCurrent;
+}
+
 class NaviPaneState extends State<NaviPane>
     with SingleTickerProviderStateMixin {
   bool _canPop = true;
@@ -307,14 +324,17 @@ class NaviPaneState extends State<NaviPane>
             }
             return false;
           },
-          child: Navigator(
-            observers: [widget.observer],
-            key: widget.navigatorKey,
-            onGenerateRoute: (settings) => AppPageRoute(
-              preventRebuild: false,
-              builder: (context) {
-                return _NaviMainView(state: this);
-              },
+          child: NavigatorHostVisibility(
+            isCurrent: ModalRoute.isCurrentOf(context) ?? true,
+            child: Navigator(
+              observers: [widget.observer],
+              key: widget.navigatorKey,
+              onGenerateRoute: (settings) => AppPageRoute(
+                preventRebuild: false,
+                builder: (context) {
+                  return _NaviMainView(state: this);
+                },
+              ),
             ),
           ),
         ),

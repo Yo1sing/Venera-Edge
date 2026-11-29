@@ -14,11 +14,13 @@ class AuthPage extends StatefulWidget {
 }
 
 class _AuthPageState extends State<AuthPage> {
+  bool _authenticating = false;
 
   @override
   void initState() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if(SchedulerBinding.instance.lifecycleState != AppLifecycleState.paused) {
+      if (mounted &&
+          SchedulerBinding.instance.lifecycleState != AppLifecycleState.paused) {
         auth();
       }
     });
@@ -54,18 +56,24 @@ class _AuthPageState extends State<AuthPage> {
     );
   }
 
-  void auth() async {
-    var localAuth = LocalAuthentication();
-    var canCheckBiometrics = await localAuth.canCheckBiometrics;
-    if (!canCheckBiometrics && !await localAuth.isDeviceSupported()) {
-      widget.onSuccessfulAuth?.call();
-      return;
-    }
-    var isAuthorized = await localAuth.authenticate(
-      localizedReason: "Please authenticate to continue".tl,
-    );
-    if (isAuthorized) {
-      widget.onSuccessfulAuth?.call();
+  Future<void> auth() async {
+    if (_authenticating) return;
+    _authenticating = true;
+    try {
+      final localAuth = LocalAuthentication();
+      final supported =
+          await localAuth.canCheckBiometrics ||
+          await localAuth.isDeviceSupported();
+      final unlocked =
+          !supported ||
+          await localAuth.authenticate(
+            localizedReason: "Please authenticate to continue".tl,
+          );
+      if (unlocked && mounted && ModalRoute.isCurrentOf(context) == true) {
+        widget.onSuccessfulAuth?.call();
+      }
+    } finally {
+      _authenticating = false;
     }
   }
 }
