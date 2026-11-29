@@ -857,9 +857,15 @@ InputDecoration _searchDecoration(BuildContext context) {
 }
 
 class AppSearchBar extends StatefulWidget {
-  const AppSearchBar({super.key, required this.controller, this.action});
+  const AppSearchBar({
+    super.key,
+    required this.controller,
+    this.onChanged,
+    this.action,
+  });
 
   final SearchBarController controller;
+  final ValueChanged<String>? onChanged;
 
   final Widget? action;
 
@@ -891,6 +897,13 @@ class _SearchBarState extends State<AppSearchBar> with _SearchBarMixin {
   }
 
   @override
+  void dispose() {
+    if (identical(_controller._state, this)) _controller._state = null;
+    _editingController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final topPadding = MediaQuery.of(context).padding.top;
     return Container(
@@ -914,6 +927,7 @@ class _SearchBarState extends State<AppSearchBar> with _SearchBarMixin {
               child: TextField(
                 controller: _editingController,
                 decoration: _searchDecoration(context),
+                onChanged: widget.onChanged,
                 onSubmitted: (text) {
                   _controller.onSearch?.call(text);
                 },
@@ -930,6 +944,7 @@ class _SearchBarState extends State<AppSearchBar> with _SearchBarMixin {
                       icon: const Icon(Icons.clear),
                       onPressed: () {
                         _editingController.clear();
+                        widget.onChanged?.call('');
                       },
                     );
             },

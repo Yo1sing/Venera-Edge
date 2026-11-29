@@ -37,20 +37,17 @@ pub fn load(directory: &str) -> Result<Value> {
     if settings["deviceId"].as_str().unwrap_or_default().is_empty() {
         settings["deviceId"] = uuid::Uuid::new_v4().to_string().into();
     }
-    let history = data["searchHistory"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
+    let history = crate::search_history::keywords(&data["searchHistory"]);
+    let records = crate::search_history::records(&data["searchRecords"]);
     let mut implicit = load_implicit(directory)?;
     if !implicit["webdavAutoSync"].is_boolean() {
         implicit["webdavAutoSync"] = json!(settings["webdav"]
             .as_array()
             .is_some_and(|settings| !settings.is_empty()));
     }
-    Ok(json!({ "settings":settings, "searchHistory": history, "implicitData": implicit }))
+    Ok(
+        json!({ "settings":settings, "searchHistory": history, "searchRecords": records, "implicitData": implicit }),
+    )
 }
 
 fn excluded(settings: &Value) -> HashSet<String> {
@@ -234,14 +231,15 @@ pub fn merge(mut current: Value, mut incoming: Value) -> Result<Value> {
         }
     }
     current["settings"] = crate::settings_edits::normalize(&current["settings"]);
-    if let Some(history) = incoming["searchHistory"].as_array() {
-        current["searchHistory"] = history
-            .iter()
-            .filter(|value| value.is_string())
-            .take(50)
-            .cloned()
-            .collect::<Vec<_>>()
-            .into();
+    if incoming["searchHistory"].is_array() {
+        current["searchHistory"] =
+            json!(crate::search_history::keywords(&incoming["searchHistory"]));
+    }
+    // Legacy snapshots have no detailed records. An explicitly empty list
+    // from a newer client, however, represents a cleared history.
+    if incoming["searchRecords"].is_array() {
+        current["searchRecords"] =
+            json!(crate::search_history::records(&incoming["searchRecords"]));
     }
     Ok(current)
 }

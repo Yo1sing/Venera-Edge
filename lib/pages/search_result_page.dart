@@ -1,11 +1,16 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:venera_edge/components/components.dart';
+import 'package:venera_edge/components/search_results_list.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
 import 'package:venera_edge/foundation/global_state.dart';
+import 'package:venera_edge/foundation/search_history.dart';
 import 'package:venera_edge/pages/search_page.dart';
 import 'package:venera_edge/utils/ext.dart';
+import 'package:venera_edge/utils/search_options.dart';
 import 'package:venera_edge/utils/tags_translation.dart';
 import 'package:venera_edge/utils/translations.dart';
 
@@ -15,6 +20,7 @@ class SearchResultPage extends StatefulWidget {
     required this.text,
     required this.sourceKey,
     this.options,
+    this.historyEntry,
   });
 
   final String text;
@@ -22,6 +28,8 @@ class SearchResultPage extends StatefulWidget {
   final String sourceKey;
 
   final List<String>? options;
+
+  final SearchHistoryEntry? historyEntry;
 
   @override
   State<SearchResultPage> createState() => _SearchResultPageState();
@@ -35,27 +43,45 @@ class _SearchResultPageState extends State<SearchResultPage> {
   late List<String> options;
 
   late String text;
+  int _initialPage = 1;
+  int _revision = 0;
+  String? _identity;
+
+  void _remember() {
+    final source = ComicSource.find(sourceKey);
+    if (source?.searchPageData == null) return;
+    final definitions = source!.searchPageData!.searchOptions ?? [];
+    final entry = SearchHistoryEntry(
+      keyword: text,
+      sourceKey: sourceKey,
+      sourceName: source.name,
+      options: options,
+      labels: searchOptionLabels(definitions, options, sourceKey),
+      schema: searchOptionsSchema(definitions),
+      page: _initialPage,
+    );
+    _identity = entry.identity;
+    appdata.rememberSearch(entry);
+  }
 
   OverlayEntry? get suggestionOverlay => suggestionsController.entry;
 
   late _SuggestionsController suggestionsController;
 
-  void search([String? text]) {
-    if (text != null) {
-      if (suggestionsController.entry != null) {
-        suggestionsController.remove();
-      }
-      text = checkAutoLanguage(text);
-      setState(() {
-        this.text = text!;
-      });
-      appdata.addSearchHistory(text);
+  void search(String keyword) {
+    if (keyword.trim().isEmpty) return;
+    suggestionsController.remove();
+    setState(() {
+      text = checkAutoLanguage(keyword.trim());
       controller.currentText = text;
-    }
+      _initialPage = 1;
+      _revision++;
+      _remember();
+    });
   }
 
   void onChanged(String s) {
-    if (!ComicSource.find(sourceKey)!.enableTagsSuggestions) {
+    if (ComicSource.find(sourceKey)?.enableTagsSuggestions != true) {
       return;
     }
     suggestionsController.findSuggestions();
@@ -74,9 +100,7 @@ class _SearchResultPageState extends State<SearchResultPage> {
             right: 0,
             bottom: 0,
             child: Material(
-              child: _Suggestions(
-                controller: suggestionsController,
-              ),
+              child: _Suggestions(controller: suggestionsController),
             ),
           );
         },
@@ -90,6 +114,7 @@ class _SearchResultPageState extends State<SearchResultPage> {
     Future.microtask(() {
       suggestionsController.remove();
     });
+    unawaited(appdata.flushSearchProgress());
     super.dispose();
   }
 
@@ -100,10 +125,7 @@ class _SearchResultPageState extends State<SearchResultPage> {
     }
     var searchSource = sourceKey;
     // TODO: Move it to a better place
-    const enabledSources = [
-      'nhentai',
-      'ehentai',
-    ];
+    const enabledSources = ['nhentai', 'ehentai'];
     if (!enabledSources.contains(searchSource)) {
       return text;
     }
@@ -115,65 +137,84 @@ class _SearchResultPageState extends State<SearchResultPage> {
 
   @override
   void initState() {
-    sourceKey = widget.sourceKey;
-    text = checkAutoLanguage(widget.text);
-    controller = SearchBarController(
-      currentText: text,
-      onSearch: search,
-    );
-    options = widget.options ?? const [];
-    validateOptions();
-    appdata.addSearchHistory(text);
-    suggestionsController = _SuggestionsController(controller, sourceKey);
     super.initState();
+    sourceKey = widget.sourceKey;
+    text = widget.historyEntry == null
+        ? checkAutoLanguage(widget.text)
+        : widget.text;
+    controller = SearchBarController(currentText: text, onSearch: search);
+    options = List.of(
+      widget.historyEntry?.options ?? widget.options ?? const [],
+    );
+    _initialPage = widget.historyEntry?.page ?? 1;
+    final changed = validateOptions();
+    if (changed && widget.historyEntry != null) {
+      _initialPage = 1;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          context.showMessage(
+            message:
+                'Search options have changed. Using current defaults from page 1.'
+                    .tl,
+          );
+        }
+      });
+    }
+    _remember();
+    suggestionsController = _SuggestionsController(controller, sourceKey);
   }
 
-  void validateOptions() {
-    var source = ComicSource.find(sourceKey);
-    if (source == null) {
-      return;
-    }
-    var searchOptions = source.searchPageData!.searchOptions;
-    if (searchOptions == null) {
-      return;
-    }
-    if (options.length != searchOptions.length) {
-      options = searchOptions.map((e) => e.defaultValue).toList();
-    }
+  bool validateOptions() {
+    final source = ComicSource.find(sourceKey);
+    if (source?.searchPageData == null) return false;
+    final definitions = source!.searchPageData!.searchOptions ?? [];
+    final valid = validatedSearchOptions(definitions, options);
+    final changed =
+        valid == null ||
+        (widget.historyEntry != null &&
+            widget.historyEntry!.schema != searchOptionsSchema(definitions));
+    options = changed ? defaultSearchOptions(definitions) : valid;
+    return changed;
   }
 
   @override
   Widget build(BuildContext context) {
-    var source = ComicSource.find(sourceKey);
-    return ComicList(
-      key: Key(text + options.toString() + sourceKey),
-      errorLeading: AppSearchBar(
-        controller: controller,
-        action: buildAction(),
+    final source = ComicSource.find(sourceKey)?.searchPageData;
+    final identity = _identity;
+    if (source == null || identity == null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(text)),
+        body: Center(
+          child: Text(
+            'This search source is unavailable. Choose another source.'.tl,
+          ),
+        ),
+      );
+    }
+    final keyword = text;
+    final selectedOptions = List<String>.of(options);
+    final loadPage = source.loadPage;
+    final loadNext = source.loadNext;
+    return Scaffold(
+      body: SearchResultsList(
+        key: ValueKey((_revision, appdata.settings['comicListDisplayMode'])),
+        initialPage: _initialPage,
+        onVisiblePage: (page) {
+          _initialPage = page;
+          appdata.updateSearchPage(identity, page);
+        },
+        header: AppSearchBar(
+          controller: controller,
+          onChanged: onChanged,
+          action: buildAction(),
+        ),
+        loadPage: loadPage == null
+            ? null
+            : (page) => loadPage(keyword, page, selectedOptions),
+        loadNext: loadNext == null
+            ? null
+            : (next) => loadNext(keyword, next, selectedOptions),
       ),
-      leadingSliver: SliverSearchBar(
-        controller: controller,
-        onChanged: onChanged,
-        action: buildAction(),
-      ),
-      loadPage: source!.searchPageData!.loadPage == null
-          ? null
-          : (i) {
-              return source.searchPageData!.loadPage!(
-                text,
-                i,
-                options,
-              );
-            },
-      loadNext: source.searchPageData!.loadNext == null
-          ? null
-          : (i) {
-              return source.searchPageData!.loadNext!(
-                text,
-                i,
-                options,
-              );
-            },
     );
   }
 
@@ -187,21 +228,20 @@ class _SearchResultPageState extends State<SearchResultPage> {
             suggestionsController.remove();
           }
 
-          var previousOptions = List<String>.from(options);
-          var previousSourceKey = sourceKey;
-          await showDialog(
+          final selection = await showDialog<(String, List<String>)>(
             context: context,
             useRootNavigator: true,
             builder: (context) {
               return _SearchSettingsDialog(state: this);
             },
           );
-          if (!previousOptions.isEqualTo(options) ||
-              previousSourceKey != sourceKey) {
-            text = checkAutoLanguage(controller.text);
-            controller.currentText = text;
-            setState(() {});
-          }
+          if (!mounted || selection == null) return;
+          final (target, selectedOptions) = selection;
+          if (sourceKey == target && options.isEqualTo(selectedOptions)) return;
+          sourceKey = target;
+          options = selectedOptions;
+          suggestionsController = _SuggestionsController(controller, target);
+          search(controller.text.trim().isEmpty ? text : controller.text);
         },
       ),
     );
@@ -399,22 +439,13 @@ class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
   @override
   void initState() {
     searchTarget = widget.state.sourceKey;
-    options = widget.state.options;
+    options = List.of(widget.state.options);
     super.initState();
-  }
-
-  void onChanged() {
-    widget.state.sourceKey = searchTarget;
-    widget.state.options = options;
   }
 
   @override
   Widget build(BuildContext context) {
-    var sources = ComicSource.all();
-    var enabled = appdata.settings['searchSources'] as List;
-    sources.removeWhere((e) {
-      return !enabled.contains(e.key);
-    });
+    final sources = enabledSearchSources();
     return ContentDialog(
       title: "Settings".tl,
       content: Column(
@@ -433,13 +464,12 @@ class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
                 onTap: () {
                   setState(() {
                     searchTarget = e.key;
-                    options.clear();
-                    final searchOptions = ComicSource.find(searchTarget)!
-                            .searchPageData!
-                            .searchOptions ??
+                    final searchOptions =
+                        ComicSource.find(
+                          searchTarget,
+                        )!.searchPageData!.searchOptions ??
                         <SearchOptions>[];
-                    options = searchOptions.map((e) => e.defaultValue).toList();
-                    onChanged();
+                    options = defaultSearchOptions(searchOptions);
                   });
                 },
               );
@@ -450,7 +480,15 @@ class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
           FilledButton(
             child: Text("Confirm".tl),
             onPressed: () {
-              context.pop();
+              final definitions =
+                  ComicSource.find(
+                    searchTarget,
+                  )?.searchPageData?.searchOptions ??
+                  [];
+              final values =
+                  validatedSearchOptions(definitions, options) ??
+                  defaultSearchOptions(definitions);
+              Navigator.pop(context, (searchTarget, values));
             },
           ),
         ],
@@ -463,25 +501,27 @@ class _SearchSettingsDialogState extends State<_SearchSettingsDialog> {
 
     final searchOptions =
         ComicSource.find(searchTarget)!.searchPageData!.searchOptions ??
-            <SearchOptions>[];
+        <SearchOptions>[];
     if (searchOptions.length != options.length) {
-      options = searchOptions.map((e) => e.defaultValue).toList();
+      options = defaultSearchOptions(searchOptions);
     }
     if (searchOptions.isEmpty) {
       return const SizedBox();
     }
     for (int i = 0; i < searchOptions.length; i++) {
       final option = searchOptions[i];
-      children.add(SearchOptionWidget(
-        option: option,
-        value: options[i],
-        onChanged: (value) {
-          setState(() {
-            options[i] = value;
-          });
-        },
-        sourceKey: searchTarget,
-      ));
+      children.add(
+        SearchOptionWidget(
+          option: option,
+          value: options[i],
+          onChanged: (value) {
+            setState(() {
+              options[i] = value;
+            });
+          },
+          sourceKey: searchTarget,
+        ),
+      );
     }
 
     return Container(

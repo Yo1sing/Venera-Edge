@@ -17,6 +17,7 @@ mod read_later;
 mod script;
 mod script_crypto;
 mod script_html;
+mod search_history;
 mod settings;
 mod settings_edits;
 mod source_settings;

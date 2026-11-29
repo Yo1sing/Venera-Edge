@@ -1,10 +1,14 @@
+import "dart:async";
+
 import "package:material_ui/material_ui.dart";
 import 'package:shimmer_animation/shimmer_animation.dart';
 import "package:venera_edge/components/components.dart";
 import "package:venera_edge/foundation/app.dart";
 import "package:venera_edge/foundation/appdata.dart";
 import "package:venera_edge/foundation/comic_source/comic_source.dart";
+import "package:venera_edge/foundation/search_history.dart";
 import "package:venera_edge/pages/search_result_page.dart";
+import "package:venera_edge/utils/search_options.dart";
 import "package:venera_edge/utils/translations.dart";
 
 class AggregatedSearchPage extends StatefulWidget {
@@ -25,28 +29,34 @@ class _AggregatedSearchPageState extends State<AggregatedSearchPage> {
 
   @override
   void initState() {
-    var all = ComicSource.all()
-        .where((e) => e.searchPageData != null)
-        .map((e) => e.key)
-        .toList();
-    var settings = appdata.settings['searchSources'] as List;
-    var sources = <String>[];
-    for (var source in settings) {
-      if (all.contains(source)) {
-        sources.add(source);
-      }
-    }
-    this.sources = sources.map((e) => ComicSource.find(e)!).toList();
-    _keyword = widget.keyword;
+    super.initState();
+    sources = enabledSearchSources();
+    _keyword = widget.keyword.trim();
+    rememberSearch();
     controller = SearchBarController(
-      currentText: widget.keyword,
+      currentText: _keyword,
       onSearch: (text) {
+        final keyword = text.trim();
+        if (keyword.isEmpty) return;
         setState(() {
-          _keyword = text;
+          _keyword = keyword;
         });
+        rememberSearch();
       },
     );
-    super.initState();
+  }
+
+  void rememberSearch() {
+    if (_keyword.isEmpty) return;
+    appdata.rememberSearch(
+      SearchHistoryEntry(keyword: _keyword, sourceKey: ''),
+    );
+  }
+
+  @override
+  void dispose() {
+    unawaited(appdata.flushSearchProgress());
+    super.dispose();
   }
 
   @override
@@ -102,35 +112,19 @@ class _SliverSearchResultState extends State<_SliverSearchResult>
 
   void load() async {
     final data = widget.source.searchPageData!;
-    var options =
-        (data.searchOptions ?? []).map((e) => e.defaultValue).toList();
-    if (data.loadPage != null) {
-      var res = await data.loadPage!(widget.keyword, 1, options);
-      if (!res.error) {
-        setState(() {
-          comics = res.data;
-          isLoading = false;
-        });
+    final options = defaultSearchOptions(data.searchOptions ?? []);
+    final result = data.loadPage != null
+        ? await data.loadPage!(widget.keyword, 1, options)
+        : await data.loadNext!(widget.keyword, null, options);
+    if (!mounted) return;
+    setState(() {
+      if (result.error) {
+        error = result.errorMessage ?? "Unknown error".tl;
       } else {
-        setState(() {
-          error = res.errorMessage ?? "Unknown error".tl;
-          isLoading = false;
-        });
+        comics = result.data;
       }
-    } else if (data.loadNext != null) {
-      var res = await data.loadNext!(widget.keyword, null, options);
-      if (!res.error) {
-        setState(() {
-          comics = res.data;
-          isLoading = false;
-        });
-      } else {
-        setState(() {
-          error = res.errorMessage ?? "Unknown error".tl;
-          isLoading = false;
-        });
-      }
-    }
+      isLoading = false;
+    });
   }
 
   @override

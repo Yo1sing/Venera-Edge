@@ -8,11 +8,13 @@ import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
 import 'package:venera_edge/foundation/global_state.dart';
+import 'package:venera_edge/foundation/search_history.dart';
 import 'package:venera_edge/pages/aggregated_search_page.dart';
 import 'package:venera_edge/pages/search_result_page.dart';
 import 'package:venera_edge/pages/settings/settings_page.dart';
 import 'package:venera_edge/utils/app_links.dart';
 import 'package:venera_edge/utils/ext.dart';
+import 'package:venera_edge/utils/search_options.dart';
 import 'package:venera_edge/utils/tags_translation.dart';
 import 'package:venera_edge/utils/translations.dart';
 
@@ -43,27 +45,75 @@ class _SearchPageState extends State<SearchPage> {
   var options = <String>[];
 
   void update() {
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
-  void search([String? text]) {
-    if (aggregatedSearch) {
-      context
-          .to(
-            () => AggregatedSearchPage(keyword: text ?? controller.text)
-          )
-          .then((_) => update());
-    } else {
-      context
-          .to(
-            () => SearchResultPage(
-              text: text ?? controller.text,
-              sourceKey: searchTarget,
-              options: options,
-            )
-          )
-          .then((_) => update());
+  Future<void> search([String? text]) async {
+    final keyword = (text ?? controller.text).trim();
+    if (keyword.isEmpty) return;
+    if (searchSources.isEmpty) {
+      context.showMessage(message: "No Search Sources".tl);
+      return;
     }
+    if (aggregatedSearch) {
+      await context.to(() => AggregatedSearchPage(keyword: keyword));
+    } else {
+      await context.to(
+        () => SearchResultPage(
+          text: keyword,
+          sourceKey: searchTarget,
+          options: List.of(options),
+        ),
+      );
+    }
+    update();
+  }
+
+  Future<void> openHistory(SearchHistoryEntry entry) async {
+    if (entry.isLegacy) {
+      await search(entry.keyword);
+      return;
+    }
+    if (entry.isAggregate) {
+      if (searchSources.isEmpty) {
+        context.showMessage(message: "No Search Sources".tl);
+        return;
+      }
+      await context.to(() => AggregatedSearchPage(keyword: entry.keyword));
+    } else if (ComicSource.find(entry.sourceKey!)?.searchPageData != null) {
+      await context.to(
+        () => SearchResultPage(
+          text: entry.keyword,
+          sourceKey: entry.sourceKey!,
+          historyEntry: entry,
+        ),
+      );
+    } else {
+      if (searchSources.isEmpty) {
+        context.showMessage(message: "No Search Sources".tl);
+        return;
+      }
+      final replacement = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text(
+            'This search source is unavailable. Choose another source.'.tl,
+          ),
+          children: [
+            for (final source in enabledSearchSources())
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, source.key),
+                child: Text(source.name),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || replacement == null) return;
+      await context.to(
+        () => SearchResultPage(text: entry.keyword, sourceKey: replacement),
+      );
+    }
+    update();
   }
 
   var suggestions = <Pair<String, TranslationType>>[];
@@ -102,7 +152,7 @@ class _SearchPageState extends State<SearchPage> {
       }
     }
 
-    if (!ComicSource.find(searchTarget)!.enableTagsSuggestions) {
+    if (ComicSource.find(searchTarget)?.enableTagsSuggestions != true) {
       update();
       return;
     }
@@ -125,6 +175,7 @@ class _SearchPageState extends State<SearchPage> {
       onSearch: search,
     );
     appdata.settings.addListener(updateSearchSourcesIfNeeded);
+    ComicSourceManager().addListener(onSourcesReloaded);
     super.initState();
   }
 
@@ -132,25 +183,27 @@ class _SearchPageState extends State<SearchPage> {
   void dispose() {
     focusNode.dispose();
     appdata.settings.removeListener(updateSearchSourcesIfNeeded);
+    ComicSourceManager().removeListener(onSourcesReloaded);
     super.dispose();
   }
 
   void findSearchSources() {
-    var all = ComicSource.all()
-        .where((e) => e.searchPageData != null)
-        .map((e) => e.key)
-        .toList();
-    var settings = appdata.settings['searchSources'] as List;
-    var sources = <String>[];
-    for (var source in settings) {
-      if (all.contains(source)) {
-        sources.add(source);
-      }
-    }
-    searchSources = sources;
+    searchSources = enabledSearchSources().map((source) => source.key).toList();
     if (!searchSources.contains(searchTarget)) {
       searchTarget = searchSources.firstOrNull ?? "";
+      options = [];
     }
+  }
+
+  void onSourcesReloaded() {
+    findSearchSources();
+    if (searchTarget.isNotEmpty) {
+      final definitions = currentSearchPageData.searchOptions ?? [];
+      options =
+          validatedSearchOptions(definitions, options) ??
+          defaultSearchOptions(definitions);
+    }
+    update();
   }
 
   void updateSearchSourcesIfNeeded() {
@@ -190,7 +243,17 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     if (searchSources.isEmpty) {
-      return buildEmpty();
+      if (appdata.searchHistoryEntries.isEmpty) return buildEmpty();
+      return Scaffold(
+        body: SmoothCustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: SizedBox(height: 280, child: buildEmpty()),
+            ),
+            _SearchHistory(openHistory),
+          ],
+        ),
+      );
     }
     return Scaffold(
       body: SmoothCustomScrollView(
@@ -215,7 +278,7 @@ class _SearchPageState extends State<SearchPage> {
         duration: const Duration(milliseconds: 200),
         child: buildSearchOptions(),
       );
-      yield _SearchHistory(search);
+      yield _SearchHistory(openHistory);
     }
   }
 
@@ -274,7 +337,7 @@ class _SearchPageState extends State<SearchPage> {
 
   void useDefaultOptions() {
     final searchOptions = currentSearchPageData.searchOptions ?? [];
-    options = searchOptions.map((e) => e.defaultValue).toList();
+    options = defaultSearchOptions(searchOptions);
   }
 
   Widget buildSearchOptions() {
@@ -546,121 +609,186 @@ class SearchOptionWidget extends StatelessWidget {
 class _SearchHistory extends StatefulWidget {
   const _SearchHistory(this.search);
 
-  final void Function(String) search;
+  final void Function(SearchHistoryEntry) search;
 
   @override
   State<_SearchHistory> createState() => _SearchHistoryState();
 }
 
 class _SearchHistoryState extends State<_SearchHistory> {
+  bool get keywordOnly =>
+      appdata.implicitData['keywordOnlySearchHistory'] == true;
+
+  List<SearchHistoryEntry> get entries => keywordOnly
+      ? appdata.searchHistory
+            .map((word) => SearchHistoryEntry(keyword: word))
+            .toList()
+      : appdata.searchHistoryEntries;
+
   @override
   Widget build(BuildContext context) {
+    final historyEntries = entries;
     return SliverList(
-      delegate: SliverChildBuilderDelegate(
-        (context, index) {
-          if (index == 0) {
-            return const SizedBox(
-              height: 16,
-            );
-          }
-          if (index == 1) {
-            return ListTile(
-              leading: const Icon(Icons.history),
-              contentPadding: EdgeInsets.zero,
-              title: Text("Search History".tl),
-              trailing: Flyout(
-                flyoutBuilder: (context) {
-                  return FlyoutContent(
-                    title: "Clear Search History".tl,
-                    actions: [
-                      FilledButton(
-                        child: Text("Clear".tl),
-                        onPressed: () {
-                          appdata.clearSearchHistory();
-                          context.pop();
-                          setState(() {});
-                        },
-                      )
-                    ],
-                  );
-                },
-                child: Builder(
-                  builder: (context) {
-                    return Tooltip(
-                      message: "Clear".tl,
-                      child: IconButton(
-                        icon: const Icon(Icons.clear_all),
-                        onPressed: () {
-                          context
-                              .findAncestorStateOfType<FlyoutState>()!
-                              .show();
-                        },
-                      ),
-                    );
+      delegate: SliverChildBuilderDelegate((context, index) {
+        if (index == 0) {
+          return const SizedBox(height: 16);
+        }
+        if (index == 1) {
+          return ListTile(
+            leading: const Icon(Icons.history),
+            contentPadding: EdgeInsets.zero,
+            title: Text("Search History".tl),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: keywordOnly
+                      ? 'Switch to detailed search history'.tl
+                      : 'Switch to keyword search history'.tl,
+                  icon: Icon(keywordOnly ? Icons.manage_search : Icons.subject),
+                  onPressed: () {
+                    setState(() {
+                      appdata.setImplicitData(
+                        'keywordOnlySearchHistory',
+                        !keywordOnly,
+                      );
+                    });
+                    appdata.writeImplicitData();
                   },
                 ),
-              ),
-            );
-          }
-          return buildItem(index - 2);
-        },
-        childCount: 2 + appdata.searchHistory.length,
-      ),
+                Flyout(
+                  flyoutBuilder: (context) {
+                    return FlyoutContent(
+                      title: "Clear Search History".tl,
+                      actions: [
+                        FilledButton(
+                          child: Text("Clear".tl),
+                          onPressed: () {
+                            appdata.clearSearchHistory();
+                            context.pop();
+                            setState(() {});
+                          },
+                        ),
+                      ],
+                    );
+                  },
+                  child: Builder(
+                    builder: (context) {
+                      return Tooltip(
+                        message: "Clear".tl,
+                        child: IconButton(
+                          icon: const Icon(Icons.clear_all),
+                          onPressed: () {
+                            context
+                                .findAncestorStateOfType<FlyoutState>()!
+                                .show();
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        return buildItem(historyEntries[index - 2]);
+      }, childCount: 2 + historyEntries.length),
     ).sliverPaddingHorizontal(16);
   }
 
-  Widget buildItem(int index) {
+  Widget buildItem(SearchHistoryEntry entry) {
+    final sourceName = entry.isAggregate
+        ? 'Aggregated Search'.tl
+        : ComicSource.find(entry.sourceKey ?? '')?.name ??
+              (entry.sourceName.isEmpty
+                  ? entry.sourceKey ?? ''
+                  : entry.sourceName);
     void showMenu(Offset offset) {
-      showMenuX(
-        context,
-        offset,
-        [
-          MenuEntry(
-            icon: Icons.copy,
-            text: 'Copy'.tl,
-            onClick: () {
-              Clipboard.setData(
-                  ClipboardData(text: appdata.searchHistory[index]));
-            },
-          ),
-          MenuEntry(
-            icon: Icons.delete,
-            text: 'Delete'.tl,
-            onClick: () {
-              appdata.removeSearchHistory(appdata.searchHistory[index]);
-              appdata.saveData();
-              setState(() {});
-            },
-          ),
-        ],
-      );
+      showMenuX(context, offset, [
+        MenuEntry(
+          icon: Icons.copy,
+          text: 'Copy'.tl,
+          onClick: () {
+            Clipboard.setData(ClipboardData(text: entry.keyword));
+          },
+        ),
+        MenuEntry(
+          icon: Icons.delete,
+          text: 'Delete'.tl,
+          onClick: () {
+            if (keywordOnly) {
+              appdata.removeSearchHistory(entry.keyword);
+            } else {
+              appdata.removeSearchEntry(entry);
+            }
+            setState(() {});
+          },
+        ),
+      ]);
     }
 
-    return Builder(builder: (context) {
-      return InkWell(
-        onTap: () {
-          widget.search(appdata.searchHistory[index]);
-        },
-        onLongPress: () {
-          var renderBox = context.findRenderObject() as RenderBox;
-          var offset = renderBox.localToGlobal(Offset.zero);
-          showMenu(Offset(
-            offset.dx + renderBox.size.width / 2 - 121,
-            offset.dy + renderBox.size.height - 8,
-          ));
-        },
-        onSecondaryTapUp: (details) {
-          showMenu(details.globalPosition);
-        },
-        child: Container(
-          decoration: BoxDecoration(
-            color: Theme.of(context).cardColor,
-            borderRadius: BorderRadius.circular(20),
+    return Builder(
+      builder: (context) {
+        return InkWell(
+          onTap: () {
+            widget.search(entry);
+          },
+          onLongPress: () {
+            var renderBox = context.findRenderObject() as RenderBox;
+            var offset = renderBox.localToGlobal(Offset.zero);
+            showMenu(
+              Offset(
+                offset.dx + renderBox.size.width / 2 - 121,
+                offset.dy + renderBox.size.height - 8,
+              ),
+            );
+          },
+          onSecondaryTapUp: (details) {
+            showMenu(details.globalPosition);
+          },
+          child: Container(
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(entry.keyword, style: ts.s14),
+                if (!entry.isLegacy)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.secondaryContainer,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      sourceName,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ),
+                if (entry.labels.isNotEmpty)
+                  Text(
+                    entry.labels.join(' · '),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                if (!entry.isLegacy && !entry.isAggregate)
+                  Text(
+                    'P${entry.page}',
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+              ],
+            ),
           ),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Text(appdata.searchHistory[index], style: ts.s14),
-        ),
-      ).paddingBottom(8).paddingHorizontal(4);
-    });
+        ).paddingBottom(8).paddingHorizontal(4);
+      },
+    );
   }
 }

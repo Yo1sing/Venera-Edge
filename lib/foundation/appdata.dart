@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/log.dart';
+import 'package:venera_edge/foundation/search_history.dart';
 import 'package:venera_edge/src/rust/api/settings.dart' as backend;
 import 'package:venera_edge/utils/data_sync.dart';
 import 'package:venera_edge/utils/init.dart';
@@ -29,6 +30,19 @@ class Appdata with Init {
   late final Settings settings = Settings._create(this);
   List<String> _searchHistory = const [];
   List<String> get searchHistory => _searchHistory;
+  List<SearchHistoryEntry> _searchRecords = const [];
+  List<SearchHistoryEntry> get searchRecords => _searchRecords;
+  bool _searchProgressDirty = false;
+
+  List<SearchHistoryEntry> get searchHistoryEntries {
+    final recordedWords = _searchRecords.map((entry) => entry.keyword).toSet();
+    return [
+      ..._searchRecords,
+      for (final word in _searchHistory)
+        if (!recordedWords.contains(word)) SearchHistoryEntry(keyword: word),
+    ].take(50).toList(growable: false);
+  }
+
   Map<String, dynamic> _implicitData = const {};
   Map<String, dynamic> get implicitData => _implicitData;
   final _pendingEdits = <_Edit>[];
@@ -84,6 +98,53 @@ class Appdata with Init {
   void removeSearchHistory(String keyword) => _editHistory(keyword, true);
   void clearSearchHistory() => _editHistory(null, true);
 
+  void rememberSearch(SearchHistoryEntry entry) {
+    if (entry.keyword.trim().isEmpty || entry.keyword.length > 4096) return;
+    if (entry.isLegacy || SearchHistoryEntry.fromJson(entry.toJson()) == null) {
+      addSearchHistory(entry.keyword);
+      return;
+    }
+    _editSearchProgress({'action': 'remember', 'entry': entry.toJson()});
+  }
+
+  void updateSearchPage(String identity, int page) {
+    if (page < 1 || page > 1000000) return;
+    final index = _searchRecords.indexWhere(
+      (entry) => entry.identity == identity,
+    );
+    if (index < 0) return;
+    final entry = _searchRecords[index];
+    if (entry.isAggregate || entry.page == page) return;
+    _editSearchProgress({'action': 'page', 'identity': identity, 'page': page});
+  }
+
+  void _editSearchProgress(_Edit change) {
+    _edit([
+      {'scope': 'searchRecord', ...change},
+    ]);
+    _searchProgressDirty = true;
+    unawaited(saveData(false));
+  }
+
+  /// Save visible pages locally as they change and request sync on leaving.
+  Future<void> flushSearchProgress() async {
+    if (!_searchProgressDirty) return flushSaves();
+    _searchProgressDirty = false;
+    await saveData(false);
+    DataSync().onDataChanged();
+  }
+
+  void removeSearchEntry(SearchHistoryEntry entry) {
+    if (entry.isLegacy) {
+      removeSearchHistory(entry.keyword);
+      return;
+    }
+    _edit([
+      {'scope': 'searchRecord', 'action': 'remove', 'identity': entry.identity},
+    ]);
+    unawaited(saveData());
+  }
+
   void _editHistory(String? keyword, bool remove) {
     _edit([
       {'scope': 'search', 'keyword': keyword, 'remove': remove},
@@ -94,6 +155,7 @@ class Appdata with Init {
   Map<String, dynamic> toJson() => {
     'settings': settings._data,
     'searchHistory': _searchHistory,
+    'searchRecords': _searchRecords.map((entry) => entry.toJson()).toList(),
   };
 
   void _edit(List<_Edit> edits) {
@@ -124,6 +186,9 @@ class Appdata with Init {
 
   void _apply(Map<String, dynamic> data) {
     _searchHistory = List<String>.unmodifiable(data['searchHistory']);
+    _searchRecords = List.unmodifiable(
+      SearchHistoryEntry.decode(data['searchRecords']),
+    );
     settings._replace(data['settings']);
   }
 
@@ -312,7 +377,8 @@ class Settings with ChangeNotifier {
     String chapterId,
   ) {
     final owner = jsonEncode([sourceKey, comicId, chapterId]);
-    final rules = _data['readerSpreadOverrides'][owner] as Map<String, dynamic>?;
+    final rules =
+        _data['readerSpreadOverrides'][owner] as Map<String, dynamic>?;
     if (rules == null) return {};
     return rules.map((key, value) => MapEntry(int.parse(key), value as String));
   }

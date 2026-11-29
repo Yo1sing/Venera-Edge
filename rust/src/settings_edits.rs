@@ -46,6 +46,10 @@ pub enum Edit {
         keyword: Option<String>,
         remove: bool,
     },
+    SearchRecord {
+        #[serde(flatten)]
+        edit: crate::search_history::RecordEdit,
+    },
 }
 
 #[derive(Deserialize)]
@@ -493,10 +497,9 @@ pub fn apply(data: &mut Value, edits: Vec<Edit>, strict: bool) -> Result<Vec<Str
 fn apply_one(data: &mut Value, edit: Edit) -> Result<()> {
     match edit {
         Edit::Search { keyword, remove } => {
-            let history = serde_json::from_value(data["searchHistory"].clone())?;
-            data["searchHistory"] =
-                json!(super::settings::search_history(history, keyword, remove));
+            crate::search_history::edit_keyword(data, keyword, remove)?
         }
+        Edit::SearchRecord { edit } => crate::search_history::edit_record(data, edit)?,
         Edit::Global { key, change } => change_global(&mut data["settings"], &key, change)?,
         Edit::WebDav {
             previous,
