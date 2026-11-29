@@ -136,6 +136,11 @@ class ComicID {
   String toString() => "$type@$id";
 }
 
+bool isAuthorNamespace(String namespace) => const {
+  'author', 'authors', 'artist', 'artists',
+  '作者', '画师', '畫師', '绘师', '繪師',
+}.contains(namespace.trim().toLowerCase());
+
 class ComicDetails with HistoryMixin {
   @override
   final String title;
@@ -198,7 +203,7 @@ class ComicDetails with HistoryMixin {
 
   ComicDetails.fromJson(Map<String, dynamic> json)
       : title = json["title"],
-        subTitle = json["subtitle"],
+        subTitle = json["subtitle"] ?? json["subTitle"],
         cover = json["cover"],
         description = json["description"],
         tags = _generateMap(json["tags"]),
@@ -267,17 +272,8 @@ class ComicDetails with HistoryMixin {
 
   /// Find the first author tag
   String? findAuthor() {
-    var authorNamespaces = [
-      "author",
-      "authors",
-      "artist",
-      "artists",
-      "作者",
-      "画师"
-    ];
     for (var entry in tags.entries) {
-      if (authorNamespaces.contains(entry.key.toLowerCase()) &&
-          entry.value.isNotEmpty) {
+      if (isAuthorNamespace(entry.key) && entry.value.isNotEmpty) {
         return entry.value.first;
       }
     }
@@ -519,6 +515,7 @@ class PageJumpTarget {
       context.to(
         () => CategoryComicsPage(
           categoryKey: key,
+          sourceKey: sourceKey,
           category: attributes?["category"] ??
               (throw ArgumentError("Category name is required")),
           options: List.from(attributes?["options"] ?? []),

@@ -8,6 +8,7 @@ import 'package:sliver_tools/sliver_tools.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:venera_edge/components/components.dart';
 import 'package:venera_edge/components/chapter_directory.dart';
+import 'package:venera_edge/components/comic_author_link.dart';
 import 'package:venera_edge/components/rich_comment_content.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
@@ -323,8 +324,8 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
               children: [
                 SelectableText(comic.title, style: ts.s18),
                 if (comic.subTitle != null)
-                  SelectableText(
-                    comic.subTitle!,
+                  ComicAuthorLink(
+                    comic: comic,
                     style: ts.s14,
                   ).paddingVertical(4),
                 Text(
@@ -617,7 +618,7 @@ class _ComicPageState extends LoadingState<ComicPage, ComicDetails>
                             e.key.toLowerCase(),
                           )
                         : tag,
-                    onTap: () => onTapTag(tag, e.key),
+                    onTap: () => onTapTag(context, tag, e.key),
                   ),
               ],
             ),

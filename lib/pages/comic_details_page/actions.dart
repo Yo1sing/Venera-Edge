@@ -295,10 +295,13 @@ abstract mixin class _ComicPageActions {
     update();
   }
 
-  void onTapTag(String tag, String namespace) {
-    var target = comicSource.handleClickTagEvent?.call(namespace, tag);
-    var context = App.mainNavigatorKey!.currentContext!;
-    target?.jump(context);
+  void onTapTag(BuildContext context, String tag, String namespace) {
+    if (isAuthorNamespace(namespace)) {
+      authorSearchTarget(comicSource, tag, namespace: namespace)?.jump(context);
+    } else {
+      final target = comicSource.handleClickTagEvent?.call(namespace, tag);
+      target?.jump(App.mainNavigatorKey?.currentContext ?? context);
+    }
   }
 
   void showMoreActions() {

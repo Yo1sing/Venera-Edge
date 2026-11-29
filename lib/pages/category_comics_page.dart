@@ -9,6 +9,7 @@ class CategoryComicsPage extends StatefulWidget {
     required this.category,
     this.param,
     required this.categoryKey,
+    this.sourceKey,
     this.options,
     super.key,
   });
@@ -18,6 +19,7 @@ class CategoryComicsPage extends StatefulWidget {
   final String? param;
 
   final String categoryKey;
+  final String? sourceKey;
 
   final List<String>? options;
 
@@ -35,7 +37,8 @@ class _CategoryComicsPageState extends State<CategoryComicsPage> {
 
   void findData() {
     for (final source in ComicSource.all()) {
-      if (source.categoryData?.key == widget.categoryKey) {
+      if ((widget.sourceKey == null || source.key == widget.sourceKey) &&
+          source.categoryData?.key == widget.categoryKey) {
         if (source.categoryComicsData == null) {
           throw "The comic source ${source.name} does not support category comics";
         }
