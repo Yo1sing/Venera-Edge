@@ -26,6 +26,8 @@ pub struct Favorite {
     pub has_new_update: bool,
     #[serde(default)]
     pub last_check_time: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_attempt_time: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -76,6 +78,8 @@ impl Favorites {
                 ("last_update_time", "TEXT"),
                 ("has_new_update", "INT"),
                 ("last_check_time", "INT"),
+                ("last_update_chapters", "TEXT"),
+                ("last_attempt_time", "INT"),
             ] {
                 if !columns.contains(column) {
                     store.db.execute_batch(&format!(
@@ -136,7 +140,7 @@ impl Favorites {
         }
         self.db.execute_batch(&format!("CREATE TABLE {} (id TEXT, name TEXT, author TEXT, type INT, tags TEXT,
             cover_path TEXT, time TEXT, display_order INT, translated_tags TEXT, last_update_time TEXT,
-            has_new_update INT, last_check_time INT, PRIMARY KEY(id,type))", quoted(&name)))?;
+            has_new_update INT, last_check_time INT, last_update_chapters TEXT, last_attempt_time INT, PRIMARY KEY(id,type))", quoted(&name)))?;
         Ok(name)
     }
 
@@ -159,7 +163,7 @@ impl Favorites {
         for folder in folders {
             let table = self.table(&folder)?;
             let mut statement = self.db.prepare(&format!("SELECT id,name,author,type,tags,cover_path,time,
-                translated_tags,last_update_time,has_new_update,last_check_time FROM {table} ORDER BY display_order"))?;
+                translated_tags,last_update_time,has_new_update,last_check_time,last_attempt_time FROM {table} ORDER BY display_order"))?;
             let rows = statement.query_map([], |r| {
                 Ok(Favorite {
                     id: r.get(0)?,
@@ -179,6 +183,7 @@ impl Favorites {
                     last_update_time: r.get(8)?,
                     has_new_update: r.get::<_, Option<i32>>(9)?.unwrap_or(0) == 1,
                     last_check_time: r.get(10)?,
+                    last_attempt_time: r.get(11)?,
                 })
             })?;
             for row in rows {
@@ -268,10 +273,10 @@ impl Favorites {
             comic.time.clone()
         };
         Ok(self.db.execute(&format!("INSERT OR IGNORE INTO {table}
-            (id,name,author,type,tags,cover_path,time,display_order,translated_tags,last_update_time,has_new_update,last_check_time)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"), params![comic.id,comic.name,comic.author,comic.comic_type,comic.tags.join(","),
+            (id,name,author,type,tags,cover_path,time,display_order,translated_tags,last_update_time,has_new_update,last_check_time,last_attempt_time)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"), params![comic.id,comic.name,comic.author,comic.comic_type,comic.tags.join(","),
                 comic.cover,time,order,crate::api::tags::translated_tags(&comic.tags,traditional),comic.last_update_time,
-                comic.has_new_update as i32,comic.last_check_time])? > 0)
+                comic.has_new_update as i32,comic.last_check_time,comic.last_attempt_time])? > 0)
     }
 
     pub fn transfer(
@@ -292,8 +297,8 @@ impl Favorites {
         let first_order = self.bound(target, at_end)? + if at_end { 1 } else { -1 };
         for (key, order) in keys.iter().zip(first_order..) {
             let inserted = self.db.execute(&format!("INSERT OR IGNORE INTO {target_table}
-                (id,name,author,type,tags,cover_path,time,display_order,translated_tags,last_update_time,has_new_update,last_check_time)
-                SELECT id,name,author,type,tags,cover_path,time,?,translated_tags,last_update_time,has_new_update,last_check_time
+                (id,name,author,type,tags,cover_path,time,display_order,translated_tags,last_update_time,has_new_update,last_check_time,last_update_chapters,last_attempt_time)
+                SELECT id,name,author,type,tags,cover_path,time,?,translated_tags,last_update_time,has_new_update,last_check_time,last_update_chapters,last_attempt_time
                 FROM {source_table} WHERE id=? AND type=?"), params![order,key.id,key.comic_type])?;
             if !copy && (inserted > 0 || !keep_duplicate) {
                 self.db.execute(
@@ -528,27 +533,74 @@ impl Favorites {
         folder: &str,
         comic: &Favorite,
         update_time: Option<&str>,
+        chapter_ids: Option<&[String]>,
         traditional: bool,
     ) -> Result<bool> {
         let transaction = self.db.unchecked_transaction()?;
         let table = self.table(folder)?;
-        let current: Option<Option<String>> = self
+        let current = self
             .db
             .query_row(
-                &format!("SELECT last_update_time FROM {table} WHERE id=? AND type=?"),
+                &format!(
+                    "SELECT last_update_time,last_update_chapters,last_check_time
+                    FROM {table} WHERE id=? AND type=?"
+                ),
                 params![comic.id, comic.comic_type],
-                |row| row.get(0),
+                |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some(previous) = current else {
+        let Some((previous_date, saved_chapters, last_check)) = current else {
             transaction.commit()?;
             return Ok(false);
         };
-        let updated = update_time.is_some_and(|time| Some(time) != previous.as_deref());
+        let previous_ids: Option<HashSet<String>> = saved_chapters
+            .as_deref()
+            .and_then(|json| serde_json::from_str(json).ok());
+        let had_baseline =
+            last_check.is_some() || previous_date.is_some() || previous_ids.is_some();
+        let date_changed =
+            had_baseline && update_time.is_some_and(|date| Some(date) != previous_date.as_deref());
+        let added_chapter = chapter_ids
+            .zip(previous_ids.as_ref())
+            .is_some_and(|(ids, previous)| ids.iter().any(|id| !previous.contains(id)));
+        let updated = date_changed || added_chapter;
         self.update_info(folder, comic, traditional)?;
-        self.update_check(folder, &comic.id, comic.comic_type, update_time)?;
+        // Missing chapter data or dates leave the last known value intact.
+        // A recheck must also preserve the current read/unread flag.
+        self.db.execute(
+            &format!("UPDATE {table} SET has_new_update=CASE WHEN ? THEN 1 ELSE has_new_update END,
+                last_update_time=COALESCE(?,last_update_time),last_check_time=?,last_attempt_time=NULL,
+                last_update_chapters=COALESCE(?,last_update_chapters) WHERE id=? AND type=?"),
+            params![
+                updated,
+                update_time,
+                now_ms(),
+                chapter_ids.map(serde_json::to_string).transpose()?,
+                comic.id,
+                comic.comic_type,
+            ],
+        )?;
         transaction.commit()?;
         Ok(updated)
+    }
+
+    pub fn record_follow_attempt(&self, folder: &str, id: &str, comic_type: i32) -> Result<()> {
+        if self.folders()?.iter().any(|name| name == folder) {
+            self.db.execute(
+                &format!(
+                    "UPDATE {} SET last_attempt_time=? WHERE id=? AND type=?",
+                    quoted(folder)
+                ),
+                params![now_ms(), id, comic_type],
+            )?;
+        }
+        Ok(())
     }
 
     pub fn update_check(
@@ -562,10 +614,10 @@ impl Favorites {
         if let Some(time) = update_time {
             // Keep an unread update until it is actually read, even when polling again.
             self.db.execute(&format!("UPDATE {table} SET has_new_update=CASE WHEN last_update_time IS NOT ? THEN 1 ELSE has_new_update END,
-                last_update_time=?,last_check_time=? WHERE id=? AND type=?"), params![time,time,now_ms(),id,comic_type])?;
+                last_update_time=?,last_check_time=?,last_attempt_time=NULL WHERE id=? AND type=?"), params![time,time,now_ms(),id,comic_type])?;
         } else {
             self.db.execute(
-                &format!("UPDATE {table} SET last_check_time=? WHERE id=? AND type=?"),
+                &format!("UPDATE {table} SET last_check_time=?,last_attempt_time=NULL WHERE id=? AND type=?"),
                 params![now_ms(), id, comic_type],
             )?;
         }
@@ -711,6 +763,86 @@ mod tests {
         assert_eq!(db.summary()?["total"], 0);
         Ok(())
     }
+
+    #[test]
+    fn chapter_baselines_survive_reopen_and_transfer_and_keep_unread_per_folder() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("favorites.db");
+        let open = || Favorites::open(path.to_str().unwrap(), false);
+        let comic = comic("id");
+        let date = Some("2026-11-29");
+        let check = |db: &Favorites, folder: &str, ids: &[&str]| {
+            let ids: Vec<_> = ids.iter().map(|id| (*id).to_owned()).collect();
+            db.apply_follow(folder, &comic, date, Some(&ids), false)
+        };
+        {
+            let db = open()?;
+            db.create("Follow", false)?;
+            db.create("Other", false)?;
+            db.add("Follow", &comic, None, true, false)?;
+            db.record_follow_attempt("Follow", &comic.id, comic.comic_type)?;
+            assert!(!check(&db, "Follow", &["a", "b"])?);
+            let first = &db.list(Some("Follow"), None, false)?[0];
+            assert!(!first.has_new_update);
+            assert!(first.last_attempt_time.is_none());
+            assert!(first.last_check_time.is_some());
+        }
+        let db = open()?;
+        assert!(!db.apply_follow("Follow", &comic, date, None, false)?);
+        assert!(!check(&db, "Follow", &["b", "a"])?);
+        assert!(!check(&db, "Follow", &["a"])?);
+        assert!(check(&db, "Follow", &["a", "c"])?);
+        assert!(!check(&db, "Follow", &["c", "a"])?);
+        assert!(db.list(Some("Follow"), None, false)?[0].has_new_update);
+
+        let key = Key {
+            id: comic.id.clone(),
+            comic_type: comic.comic_type,
+        };
+        db.transfer("Follow", "Other", &[key], true, true, false)?;
+        db.on_read(&comic.id, comic.comic_type, "none", Some("Other"))?;
+        assert!(!check(&db, "Other", &["a", "c"])?);
+        assert!(db.list(Some("Other"), None, true)?.is_empty());
+        assert!(db.list(Some("Follow"), None, false)?[0].has_new_update);
+        // With no source date, a chapter added while the folder was inactive still counts.
+        assert!(db.apply_follow(
+            "Other",
+            &comic,
+            None,
+            Some(&["a".into(), "c".into(), "d".into()]),
+            false
+        )?);
+        assert_eq!(
+            db.list(Some("Other"), None, false)?[0]
+                .last_update_time
+                .as_deref(),
+            date
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn prior_date_only_rows_keep_unread_while_establishing_chapter_baseline() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("favorites.db");
+        Connection::open(&path)?.execute_batch(
+            "CREATE TABLE old(id TEXT,name TEXT,author TEXT,type INT,tags TEXT,cover_path TEXT,
+                time TEXT,display_order INT,last_update_time TEXT,last_check_time INT,has_new_update INT,PRIMARY KEY(id,type));
+             INSERT INTO old VALUES ('id','title','',42,'','cover','',0,'2026-11-29',100,1);"
+        )?;
+        let db = Favorites::open(path.to_str().unwrap(), false)?;
+        let comic = comic("id");
+        let ids = vec!["old chapter".to_string()];
+        assert!(!db.apply_follow("old", &comic, Some("2026-11-29"), Some(&ids), false)?);
+        assert!(db.list(Some("old"), None, false)?[0].has_new_update);
+        db.on_read("id", 42, "none", Some("old"))?;
+        assert!(!db.apply_follow("old", &comic, None, Some(&ids), false)?);
+        assert!(db.list(Some("old"), None, true)?.is_empty());
+        assert!(db.apply_follow("old", &comic, Some("2026-11-30"), None, false)?);
+        assert!(!db.apply_follow("old", &comic, Some("2026-11-30"), Some(&ids), false)?);
+        Ok(())
+    }
+
     #[test]
     fn legacy_migration_and_import_rollback() -> Result<()> {
         let tmp = tempfile::tempdir()?;

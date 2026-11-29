@@ -23,6 +23,7 @@ abstract class FollowUpdateService implements RustOpaqueInterface {
     required bool paused,
     required bool traditional,
     required String sourceTypesJson,
+    String? scheduleJson,
   });
 
   Future<String?> nextEvent();

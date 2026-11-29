@@ -437,6 +437,7 @@ abstract class RustLibApi extends BaseApi {
     required bool paused,
     required bool traditional,
     required String sourceTypesJson,
+    String? scheduleJson,
   });
 
   Future<String?> crateApiFollowUpdatesFollowUpdateServiceNextEvent({
@@ -3680,6 +3681,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required bool paused,
     required bool traditional,
     required String sourceTypesJson,
+    String? scheduleJson,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3693,6 +3695,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_bool(paused, serializer);
           sse_encode_bool(traditional, serializer);
           sse_encode_String(sourceTypesJson, serializer);
+          sse_encode_opt_String(scheduleJson, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -3705,7 +3708,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiFollowUpdatesFollowUpdateServiceConfigureConstMeta,
-        argValues: [that, folder, paused, traditional, sourceTypesJson],
+        argValues: [
+          that,
+          folder,
+          paused,
+          traditional,
+          sourceTypesJson,
+          scheduleJson,
+        ],
         apiImpl: this,
       ),
     );
@@ -3721,6 +3731,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "paused",
           "traditional",
           "sourceTypesJson",
+          "scheduleJson",
         ],
       );
 
@@ -14324,12 +14335,14 @@ class FollowUpdateServiceImpl extends RustOpaque
     required bool paused,
     required bool traditional,
     required String sourceTypesJson,
+    String? scheduleJson,
   }) => RustLib.instance.api.crateApiFollowUpdatesFollowUpdateServiceConfigure(
     that: this,
     folder: folder,
     paused: paused,
     traditional: traditional,
     sourceTypesJson: sourceTypesJson,
+    scheduleJson: scheduleJson,
   );
 
   Future<String?> nextEvent() => RustLib.instance.api

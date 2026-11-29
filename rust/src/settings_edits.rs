@@ -144,6 +144,10 @@ pub fn valid(key: &str, value: &Value) -> bool {
         "defaultSearchTarget" | "quickFavorite" | "followUpdatesFolder" => {
             value.is_null() || value.is_string()
         }
+        "followUpdatesCheckIntervalHours" => value.as_i64().is_some_and(|hours| hours > 0),
+        "followUpdatesCheckFixedTime" => value
+            .as_str()
+            .is_some_and(crate::follow_updates::valid_fixed_time),
         "explore_pages" | "categories" | "favorites" | "blockedWords" | "blockedCommentWords" => {
             strings(value)
         }

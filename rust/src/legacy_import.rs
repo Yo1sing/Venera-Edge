@@ -67,6 +67,7 @@ pub fn import(
                     last_update_time: None,
                     has_new_update: false,
                     last_check_time: None,
+                    last_attempt_time: None,
                 };
                 target.add(name, &favorite, None, at_end, traditional)?;
             }

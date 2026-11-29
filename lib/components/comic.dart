@@ -765,6 +765,7 @@ class SliverGridComics extends StatefulWidget {
       this.onLastItemBuild,
       this.badgeBuilder,
       this.footerBuilder,
+      this.itemWrapper,
       this.menuBuilder,
       this.onTap,
       this.onLongPressed,
@@ -775,6 +776,7 @@ class SliverGridComics extends StatefulWidget {
   final Map<Comic, bool>? selections;
 
   final Widget Function(Comic)? footerBuilder;
+  final Widget Function(Comic, Widget)? itemWrapper;
 
   final void Function()? onLastItemBuild;
 
@@ -842,6 +844,7 @@ class _SliverGridComicsState extends State<SliverGridComics> {
       heroIDs: heroIDs,
       selection: widget.selections,
       footerBuilder: widget.footerBuilder,
+      itemWrapper: widget.itemWrapper,
       onLastItemBuild: widget.onLastItemBuild,
       badgeBuilder: widget.badgeBuilder,
       menuBuilder: widget.menuBuilder,
@@ -856,6 +859,7 @@ class _SliverGridComics extends StatelessWidget {
     required this.comics,
     required this.heroIDs,
     this.footerBuilder,
+    this.itemWrapper,
     this.onLastItemBuild,
     this.badgeBuilder,
     this.menuBuilder,
@@ -871,6 +875,7 @@ class _SliverGridComics extends StatelessWidget {
   final Map<Comic, bool>? selection;
 
   final Widget Function(Comic)? footerBuilder;
+  final Widget Function(Comic, Widget)? itemWrapper;
 
   final void Function()? onLastItemBuild;
 
@@ -910,23 +915,21 @@ class _SliverGridComics extends StatelessWidget {
             children: [Expanded(child: comic), footerBuilder!(comics[index])],
           );
         }
-        if (selection == null) {
-          return comic;
+        if (selection != null) {
+          comic = AnimatedContainer(
+            key: ValueKey((comics[index].sourceKey, comics[index].id)),
+            duration: const Duration(milliseconds: 150),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? Theme.of(context).colorScheme.secondaryContainer.toOpacity(0.72)
+                  : null,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            margin: const EdgeInsets.all(4),
+            child: comic,
+          );
         }
-        return AnimatedContainer(
-          key: ValueKey((comics[index].sourceKey, comics[index].id)),
-          duration: const Duration(milliseconds: 150),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? Theme.of(
-                    context,
-                  ).colorScheme.secondaryContainer.toOpacity(0.72)
-                : null,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          margin: const EdgeInsets.all(4),
-          child: comic,
-        );
+        return itemWrapper?.call(comics[index], comic) ?? comic;
       }, childCount: comics.length),
       gridDelegate: SliverGridDelegateWithComics(
         footerExtent: footerBuilder == null

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:venera_edge/src/rust/api/favorites.dart' as backend;
 
@@ -372,6 +373,7 @@ class LocalFavoritesManager with ChangeNotifier {
 
   void deleteFolder(String name) {
     _store.deleteFolder(folder: name);
+    _followFolderChanged(name, null);
     initCounts();
   }
 
@@ -438,7 +440,14 @@ class LocalFavoritesManager with ChangeNotifier {
 
   void rename(String before, String after) {
     _store.rename(before: before, after: after);
+    _followFolderChanged(before, after);
     initCounts();
+  }
+
+  void _followFolderChanged(String previous, String? current) {
+    if (appdata.settings['followUpdatesFolder'] != previous) return;
+    appdata.settings['followUpdatesFolder'] = current;
+    unawaited(appdata.saveData());
   }
 
   void onRead(String id, ComicType type) {

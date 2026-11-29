@@ -53,6 +53,13 @@ class _FollowUpdatesWidgetState
   void initState() {
     super.initState();
     getCount();
+    LocalFavoritesManager().addListener(updateCount);
+  }
+
+  @override
+  void dispose() {
+    LocalFavoritesManager().removeListener(updateCount);
+    super.dispose();
   }
 
   @override
@@ -75,7 +82,12 @@ class _FollowUpdatesWidgetState
                 height: widget.compact ? 40 : 56,
                 child: Row(
                   children: [
-                    Center(child: Text('Follow Updates'.tl, style: Theme.of(context).textTheme.titleMedium)),
+                    Center(
+                      child: Text(
+                        'Follow Updates'.tl,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
                     const Spacer(),
                     const Icon(Icons.chevron_right_rounded),
                   ],
@@ -117,9 +129,13 @@ class FollowUpdatesPage extends StatefulWidget {
 
 class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
   UpdateSession? _checkSession;
+  String? _loadedFolder;
+  static const _intervals = [1, 6, 12, 24, 48, 72, 168];
 
   @override
   void dispose() {
+    appdata.settings.removeListener(_settingsChanged);
+    LocalFavoritesManager().removeListener(updateComics);
     _checkSession?.cancel();
     super.dispose();
   }
@@ -157,11 +173,43 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
   @override
   void initState() {
     super.initState();
-    if (folder != null) {
-      allComics = LocalFavoritesManager().getComicsWithUpdatesInfo(folder!);
-      sortComics();
-      updatedComics = allComics.where((c) => c.hasNewUpdate).toList();
+    _loadComics();
+    appdata.settings.addListener(_settingsChanged);
+    LocalFavoritesManager().addListener(updateComics);
+  }
+
+  void _settingsChanged() {
+    if (_loadedFolder != folder && !FollowUpdatesBackend.restoring) {
+      _checkSession?.cancel();
+      updateComics();
+    } else {
+      setState(() {});
     }
+  }
+
+  Future<void> _saveSetting(String key, Object value) async {
+    appdata.settings[key] = value;
+    await appdata.saveData();
+  }
+
+  String _intervalLabel(int hours) =>
+      hours == 1 ? 'Every hour'.tl : 'Every @a hours'.tlParams({'a': hours});
+
+  Future<void> _selectTime(String fixedTime) async {
+    final initialTime = fixedTime.isEmpty
+        ? TimeOfDay.now()
+        : TimeOfDay(
+            hour: int.parse(fixedTime.substring(0, 2)),
+            minute: int.parse(fixedTime.substring(3)),
+          );
+    final selected = await showTimePicker(
+      context: context,
+      initialTime: initialTime,
+    );
+    if (!mounted || selected == null) return;
+    final hour = selected.hour.toString().padLeft(2, '0');
+    final minute = selected.minute.toString().padLeft(2, '0');
+    await _saveSetting('followUpdatesCheckFixedTime', '$hour:$minute');
   }
 
   @override
@@ -210,6 +258,9 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
   }
 
   Widget buildConfigured(BuildContext context) {
+    final interval = appdata.settings['followUpdatesCheckIntervalHours'] as int;
+    final fixedTime = appdata.settings['followUpdatesCheckFixedTime'] as String;
+    final checkOnStart = appdata.settings['followUpdatesCheckOnStart'] == true;
     return SliverToBoxAdapter(
       child: Card(
         margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -217,28 +268,65 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             ListTile(leading: Icon(Icons.stars_outlined), title: Text(folder!)),
-            Text(
-              "Automatic update checking enabled.".tl,
-              style: ts.s14,
-            ).paddingHorizontal(16),
-            Text(
-              "The app will check for updates at most once a day.".tl,
-              style: ts.s14,
-            ).paddingHorizontal(16),
-            const SizedBox(height: 8),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: showSelector,
-                  child: Text("Change Folder".tl),
-                ),
-                FilledButton.tonal(
-                  onPressed: checkNow,
-                  child: Text("Check Now".tl),
-                ),
-                const SizedBox(width: 16),
+            SwitchListTile(
+              title: Text('Check follow updates on startup'.tl),
+              subtitle: fixedTime.isEmpty || !checkOnStart
+                  ? null
+                  : Text(
+                      'On startup, check due comics even before the daily check time.'
+                          .tl,
+                    ),
+              value: checkOnStart,
+              onChanged: (value) =>
+                  _saveSetting('followUpdatesCheckOnStart', value),
+            ),
+            PopupMenuButton<int>(
+              tooltip: 'Follow updates check interval'.tl,
+              initialValue: interval,
+              onSelected: (value) =>
+                  _saveSetting('followUpdatesCheckIntervalHours', value),
+              itemBuilder: (context) => [
+                for (final hours in _intervals)
+                  CheckedPopupMenuItem(
+                    value: hours,
+                    checked: hours == interval,
+                    child: Text(_intervalLabel(hours)),
+                  ),
               ],
+              child: ListTile(
+                title: Text('Follow updates check interval'.tl),
+                subtitle: Text(_intervalLabel(interval)),
+                trailing: const Icon(Icons.expand_more),
+              ),
+            ),
+            ListTile(
+              title: Text('Earliest daily check time'.tl),
+              subtitle: Text(fixedTime.isEmpty ? 'Any time'.tl : fixedTime),
+              onTap: () => _selectTime(fixedTime),
+              trailing: fixedTime.isEmpty
+                  ? const Icon(Icons.schedule)
+                  : IconButton(
+                      tooltip: 'Disable'.tl,
+                      icon: const Icon(Icons.clear),
+                      onPressed: () =>
+                          _saveSetting('followUpdatesCheckFixedTime', ''),
+                    ),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: showSelector,
+                    child: Text("Change Folder".tl),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: checkNow,
+                    child: Text("Check Now".tl),
+                  ),
+                ],
+              ).paddingHorizontal(16),
             ),
             const SizedBox(height: 16),
           ],
@@ -248,6 +336,7 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
   }
 
   Widget buildUpdatedComics() {
+    final currentFolder = folder;
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
@@ -266,7 +355,10 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
               children: [
                 Icon(Icons.update),
                 const SizedBox(width: 8),
-                Text("Updates".tl, style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  "Updates".tl,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 const Spacer(),
                 if (updatedComics.isNotEmpty)
                   IconButton(
@@ -277,14 +369,14 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
                         title: "Mark all as read".tl,
                         content: "Do you want to mark all as read?".tl,
                         onConfirm: () {
+                          if (!mounted || currentFolder != folder) return;
                           for (var comic in updatedComics) {
                             LocalFavoritesManager().markAsRead(
                               comic.id,
                               comic.type,
                             );
                           }
-                          updateFollowUpdatesUI();
-                          appdata.saveData();
+                          LocalFavoritesManager().notifyChanges();
                         },
                       );
                     },
@@ -296,12 +388,50 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
         if (updatedComics.isNotEmpty)
           SliverToBoxAdapter(
             child: Text(
-              "The comic will be marked as no updates as soon as you read it."
+              "Read a comic or swipe left to mark its latest chapters as read. Following stays enabled."
                   .tl,
             ).paddingHorizontal(16).paddingVertical(4),
           ),
         if (updatedComics.isNotEmpty)
-          SliverGridComics(comics: updatedComics)
+          SliverGridComics(
+            comics: updatedComics,
+            itemWrapper: (comic, tile) {
+              final item = comic as FavoriteItemWithUpdateInfo;
+              return Dismissible(
+                key: ValueKey((currentFolder, item.type.value, item.id)),
+                direction: DismissDirection.endToStart,
+                background: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  alignment: AlignmentDirectional.centerEnd,
+                  decoration: BoxDecoration(
+                    color: context.colorScheme.secondaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Mark latest as read'.tl,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(Icons.done_all),
+                    ],
+                  ),
+                ),
+                onDismissed: (_) {
+                  if (!mounted || currentFolder != folder) return;
+                  final manager = LocalFavoritesManager();
+                  manager.markAsRead(item.id, item.type);
+                  manager.notifyChanges();
+                },
+                child: tile,
+              );
+            },
+          )
         else
           SliverToBoxAdapter(
             child: Row(
@@ -350,7 +480,10 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
               children: [
                 Icon(Icons.list),
                 const SizedBox(width: 8),
-                Text("All Comics".tl, style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  "All Comics".tl,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
               ],
             ),
           ),
@@ -418,7 +551,13 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
   }
 
   void setFolder(String folder) async {
-    if (!await _runCheck(folder) || !mounted) return;
+    final previous = this.folder;
+    if (!await _runCheck(folder) ||
+        !mounted ||
+        this.folder != previous ||
+        !LocalFavoritesManager().existsFolder(folder)) {
+      return;
+    }
     appdata.settings["followUpdatesFolder"] = folder;
     await appdata.saveData();
     updateFollowUpdatesUI();
@@ -433,12 +572,16 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
     if (_checkSession != null) return false;
     final session = UpdateSession(folder, true);
     _checkSession = session;
+    var cancelled = false;
     final loadingController = showLoadingDialog(
       App.rootContext,
       withProgress: true,
       barrierDismissible: false,
       cancelButtonText: "Cancel".tl,
-      onCancel: session.cancel,
+      onCancel: () {
+        cancelled = true;
+        session.cancel();
+      },
       message: "Updating comics...".tl,
     );
     var completed = false;
@@ -451,7 +594,7 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
         loadingController.setProgress(progress.fraction);
         completed = progress.status == 'completed';
       }
-      return completed;
+      return completed && !cancelled;
     } catch (error, stack) {
       Log.error('Check Updates', error, stack);
       if (mounted) context.showMessage(message: error.toString());
@@ -459,24 +602,19 @@ class _FollowUpdatesPageState extends AutomaticGlobalState<FollowUpdatesPage> {
     } finally {
       loadingController.close();
       _checkSession = null;
-      if (mounted) updateFollowUpdatesUI();
     }
   }
 
-  void updateComics() {
-    if (folder == null) {
-      setState(() {
-        allComics = [];
-        updatedComics = [];
-      });
-      return;
-    }
-    setState(() {
-      allComics = LocalFavoritesManager().getComicsWithUpdatesInfo(folder!);
-      sortComics();
-      updatedComics = allComics.where((c) => c.hasNewUpdate).toList();
-    });
+  void _loadComics() {
+    _loadedFolder = folder;
+    allComics = folder == null
+        ? []
+        : LocalFavoritesManager().getComicsWithUpdatesInfo(folder!);
+    sortComics();
+    updatedComics = allComics.where((c) => c.hasNewUpdate).toList();
   }
+
+  void updateComics() => setState(_loadComics);
 
   @override
   Object? get key => 'FollowUpdatesPage';
@@ -506,7 +644,6 @@ abstract class FollowUpdatesService {
     _isInitialized = true;
     appdata.settings.addListener(_configure);
     ComicSourceManager().addListener(_configure);
-    LocalFavoritesManager().addListener(updateFollowUpdatesUI);
     DataSync().addListener(_configure);
     _configure();
   }

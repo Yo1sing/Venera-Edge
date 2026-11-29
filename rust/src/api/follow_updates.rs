@@ -23,6 +23,7 @@ impl FollowUpdateService {
         paused: bool,
         traditional: bool,
         source_types_json: String,
+        schedule_json: Option<String>,
     ) -> Result<()> {
         self.inner
             .configure(
@@ -30,6 +31,7 @@ impl FollowUpdateService {
                 paused,
                 traditional,
                 serde_json::from_str(&source_types_json)?,
+                crate::follow_updates::Schedule::from_json(schedule_json.as_deref())?,
             )
             .await
     }

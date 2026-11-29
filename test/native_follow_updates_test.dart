@@ -34,13 +34,14 @@ void main() {
   tearDownAll(RustLib.dispose);
 
   test(
-    'FRB folder checks persist metadata, skip recent checks and cancel pending HTTP',
+    'folder checks detect same-day chapter additions once, preserve unread and cancel pending HTTP',
     () async {
       final directory = await Directory.systemTemp.createTemp('venera_follow_');
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final arrived = Completer<void>();
       final disconnected = Completer<void>();
       var requests = 0;
+      Map<String, Object> chapters = {'one': 'Chapter 1'};
       final subscription = server.listen((request) async {
         requests++;
         if (request.uri.path == '/slow') {
@@ -57,7 +58,7 @@ void main() {
           if (!arrived.isCompleted) arrived.complete();
           return;
         }
-        request.response.write('ok');
+        request.response.write(jsonEncode(chapters));
         await request.response.close();
       });
       final runtime = await ScriptRuntime.open(
@@ -94,9 +95,9 @@ void main() {
 class FollowTest extends ComicSource {
   name='Follow'; key='follow'; version='1.0.0';
   comic={loadInfo:async(id)=>{
-    await Network.get('http://127.0.0.1:${server.port}/'+id);
+    const response=await Network.get('http://127.0.0.1:${server.port}/'+id);
     if(id==='slow') await Network.get('http://127.0.0.1:${server.port}/late');
-    return {title:'New',cover:'new-cover',subtitle:'New author',tags:{genre:['action']},updateTime:'2026-11-16'};
+    return {title:'New',cover:'new-cover',subtitle:'New author',tags:{genre:['action']},updateTime:'2026-11-16',chapters:JSON.parse(response.body)};
   }};
 }
 ''',
@@ -118,13 +119,23 @@ class FollowTest extends ComicSource {
           );
         }
         await service.configure(
+          folder: 'Follow',
           paused: false,
           traditional: false,
           sourceTypesJson: '{"42":"follow"}',
+          scheduleJson: jsonEncode({
+            'checkOnStart': false,
+            'intervalHours': 6,
+            'fixedTime': '23:59',
+          }),
         );
-        Future<FollowUpdateTask> start(String id, bool force) async {
+        Future<FollowUpdateTask> start(
+          String id,
+          bool force, {
+          String folder = 'Follow',
+        }) async {
           final task = await service.start(
-            folder: 'Follow',
+            folder: folder,
             force: force,
             keysJson: jsonEncode([
               {'id': id, 'type': 42},
@@ -135,13 +146,14 @@ class FollowTest extends ComicSource {
         }
 
         var result = await finish(await start('ok', true));
-        expect(result['updated'], 1);
+        expect(result['errors'], 0);
+        expect(result['updated'], 0);
         final row = jsonDecode(
           store.get_(folder: 'Follow', id: 'ok', comicType: 42)!,
         );
         expect(row['name'], 'New');
         expect(row['tags'], ['genre:action']);
-        expect(row['has_new_update'], true);
+        expect(row['has_new_update'], false);
         result = await finish(await start('ok', false));
         expect(result['skipped'], 1);
         expect(requests, 1);
@@ -165,6 +177,58 @@ class FollowTest extends ComicSource {
           null,
         );
         expect((await finish(await start('ok', true)))['updated'], 0);
+        chapters = {
+          'Volume 1': {'one': 'Renamed first chapter', 'two': 'Chapter 2'},
+        };
+        expect((await finish(await start('ok', true)))['updated'], 1);
+        expect((await finish(await start('ok', true)))['updated'], 0);
+        bool unread(String folder) =>
+            jsonDecode(
+                  store.get_(folder: folder, id: 'ok', comicType: 42)!,
+                )['has_new_update']
+                as bool;
+        expect(unread('Follow'), isTrue);
+
+        // Each folder establishes its own baseline for the same comic.
+        store.create(name: 'Other', renameInvalid: false);
+        store.add(
+          folder: 'Other',
+          comicJson: jsonEncode({
+            for (final key in [
+              'id',
+              'name',
+              'author',
+              'type',
+              'tags',
+              'coverPath',
+            ])
+              key: row[key],
+          }),
+          atEnd: true,
+          traditional: false,
+        );
+        expect(
+          (await finish(await start('ok', true, folder: 'Other')))['updated'],
+          0,
+        );
+        expect(unread('Other'), isFalse);
+        expect(unread('Follow'), isTrue);
+        store.onRead(
+          id: 'ok',
+          comicType: 42,
+          position: 'none',
+          followFolder: 'Follow',
+        );
+        chapters = {'two': 'Second chapter'};
+        expect((await finish(await start('ok', true)))['updated'], 0);
+        expect(unread('Follow'), isFalse);
+        chapters = {'two': 'Second chapter', 'three': 'Chapter 3'};
+        expect(
+          (await finish(await start('ok', true, folder: 'Other')))['updated'],
+          1,
+        );
+        expect(unread('Follow'), isFalse);
+        expect((await finish(await start('ok', true)))['updated'], 1);
         expect(runtime.evaluate(source: '1+1'), '["number",2]');
         expect(
           findUpdateTime(infoJson: '{"tags":{"最后更新":["2026-01-02"]}}'),

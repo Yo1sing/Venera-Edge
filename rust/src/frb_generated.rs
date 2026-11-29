@@ -3578,6 +3578,7 @@ fn wire__crate__api__follow_updates__FollowUpdateService_configure_impl(
             let api_paused = <bool>::sse_decode(&mut deserializer);
             let api_traditional = <bool>::sse_decode(&mut deserializer);
             let api_source_types_json = <String>::sse_decode(&mut deserializer);
+            let api_schedule_json = <Option<String>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| async move {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -3605,6 +3606,7 @@ fn wire__crate__api__follow_updates__FollowUpdateService_configure_impl(
                             api_paused,
                             api_traditional,
                             api_source_types_json,
+                            api_schedule_json,
                         )
                         .await?;
                         Ok(output_ok)

@@ -5,7 +5,7 @@ use crate::{
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use futures_util::{stream, StreamExt};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -17,10 +17,72 @@ use std::{
 };
 
 type Store = Arc<crate::backup_storage::Database<Favorites>>;
-const DAY_MS: i64 = 86_400_000;
+const HOUR_MS: i64 = 3_600_000;
 
-fn needs_check(last_check: Option<i64>, force: bool, now: i64) -> bool {
-    force || last_check.is_none_or(|time| now.saturating_sub(time) >= DAY_MS)
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct Schedule {
+    check_on_start: bool,
+    interval_hours: i64,
+    fixed_time: String,
+}
+
+impl Default for Schedule {
+    fn default() -> Self {
+        Self {
+            check_on_start: true,
+            interval_hours: 24,
+            fixed_time: String::new(),
+        }
+    }
+}
+
+pub(crate) fn valid_fixed_time(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    value.is_empty()
+        || (matches!(
+            bytes,
+            [b'0'..=b'2', b'0'..=b'9', b':', b'0'..=b'5', b'0'..=b'9']
+        ) && &bytes[..2] < b"24".as_slice())
+}
+
+#[derive(Clone, Copy)]
+enum AutomaticCheck {
+    Startup,
+    Regular,
+    FixedMinuteOnly,
+}
+
+impl Schedule {
+    pub(crate) fn from_json(json: Option<&str>) -> Result<Self> {
+        let schedule: Self = json
+            .map(serde_json::from_str)
+            .transpose()?
+            .unwrap_or_default();
+        ensure!(schedule.interval_hours > 0, "Invalid follow check interval");
+        ensure!(
+            valid_fixed_time(&schedule.fixed_time),
+            "Invalid follow check time"
+        );
+        Ok(schedule)
+    }
+
+    fn eligible(&self, trigger: AutomaticCheck, local_time: &str) -> bool {
+        match trigger {
+            AutomaticCheck::Startup => self.check_on_start,
+            AutomaticCheck::Regular => local_time >= self.fixed_time.as_str(),
+            AutomaticCheck::FixedMinuteOnly => {
+                !self.fixed_time.is_empty() && local_time == self.fixed_time
+            }
+        }
+    }
+
+    fn needs_check(&self, last_check: Option<i64>, force: bool, now: i64) -> bool {
+        force
+            || last_check.is_none_or(|time| {
+                now.saturating_sub(time) >= self.interval_hours.saturating_mul(HOUR_MS)
+            })
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -107,10 +169,12 @@ impl Job {
 
 #[derive(Clone, Default)]
 struct Config {
+    initialized: bool,
     folder: Option<String>,
     paused: bool,
     traditional: bool,
     sources: HashMap<i32, String>,
+    schedule: Schedule,
 }
 #[derive(Clone)]
 struct Policy {
@@ -170,15 +234,30 @@ impl Service {
         });
         let weak = Arc::downgrade(&service);
         crate::script::executor().spawn(async move {
+            let mut minutes = 0;
             loop {
-                tokio::time::sleep(Duration::from_secs(600)).await;
+                tokio::time::sleep(Duration::from_secs(60)).await;
                 let Some(service) = weak.upgrade() else {
                     break;
                 };
                 if service.closed.load(Ordering::Relaxed) {
                     break;
                 }
-                let _ = service.start_automatic().await;
+                // Keep the ten-minute cadence, and also visit the chosen minute
+                // so that late times such as 23:59 still get a chance to run.
+                minutes = (minutes + 1) % 10;
+                let trigger = if minutes == 0 {
+                    AutomaticCheck::Regular
+                } else {
+                    AutomaticCheck::FixedMinuteOnly
+                };
+                let _gate = service.gate.lock().await;
+                let config = service
+                    .config
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let _ = service.start_automatic(config, trigger);
             }
         });
         service
@@ -200,32 +279,46 @@ impl Service {
         paused: bool,
         traditional: bool,
         sources: HashMap<i32, String>,
+        schedule: Schedule,
     ) -> Result<()> {
-        let changed = {
-            let _gate = self.gate.lock().await;
-            ensure!(
-                !self.closed.load(Ordering::Relaxed),
-                "Update service closed"
-            );
-            let old = self
-                .config
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clone();
-            if paused || old.folder != folder || old.sources != sources {
-                self.stop_active().await;
-            }
-            let changed = old.folder != folder || old.paused != paused || old.sources != sources;
-            *self.config.lock().unwrap_or_else(|e| e.into_inner()) = Config {
-                folder,
-                paused,
-                traditional,
-                sources,
-            };
-            changed
+        let _gate = self.gate.lock().await;
+        ensure!(
+            !self.closed.load(Ordering::Relaxed),
+            "Update service closed"
+        );
+        let old = self
+            .config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let source_changed = old.folder != folder || old.sources != sources;
+        if paused || source_changed {
+            self.stop_active().await;
+        }
+        let trigger = if paused {
+            None
+        } else if !old.initialized {
+            Some(AutomaticCheck::Startup)
+        } else if source_changed
+            || old.paused != paused
+            || old.schedule.interval_hours != schedule.interval_hours
+            || old.schedule.fixed_time != schedule.fixed_time
+        {
+            Some(AutomaticCheck::Regular)
+        } else {
+            None
         };
-        if changed {
-            self.start_automatic().await?;
+        let config = Config {
+            initialized: old.initialized || !paused,
+            folder,
+            paused,
+            traditional,
+            sources,
+            schedule,
+        };
+        *self.config.lock().unwrap_or_else(|e| e.into_inner()) = config.clone();
+        if let Some(trigger) = trigger {
+            self.start_automatic(config, trigger)?;
         }
         Ok(())
     }
@@ -247,13 +340,8 @@ impl Service {
         self.shutdown.cancel();
         self.stop_active().await;
     }
-    async fn start_automatic(self: &Arc<Self>) -> Result<()> {
-        let _gate = self.gate.lock().await;
-        let config = self
-            .config
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+    // Caller holds the service gate from configuration through job creation.
+    fn start_automatic(self: &Arc<Self>, config: Config, trigger: AutomaticCheck) -> Result<()> {
         if config.paused || self.closed.load(Ordering::Relaxed) {
             return Ok(());
         }
@@ -267,6 +355,22 @@ impl Service {
             .as_ref()
             .is_some_and(|j| !j.finished())
         {
+            return Ok(());
+        }
+        let local_time = if config.schedule.fixed_time.is_empty()
+            || matches!(trigger, AutomaticCheck::Startup)
+        {
+            String::new()
+        } else {
+            self.with_store(|db| {
+                Ok(db
+                    .db
+                    .query_row("SELECT strftime('%H:%M','now','localtime')", [], |row| {
+                        row.get(0)
+                    })?)
+            })?
+        };
+        if !config.schedule.eligible(trigger, &local_time) {
             return Ok(());
         }
         self.launch(folder, false, None, true, false, config)?;
@@ -360,7 +464,11 @@ impl Service {
                 if metadata_only {
                     c.comic_type != 0
                 } else {
-                    needs_check(c.last_check_time, force, now)
+                    config.schedule.needs_check(
+                        c.last_check_time.max(c.last_attempt_time),
+                        force,
+                        now,
+                    )
                 }
             })
             .collect();
@@ -416,6 +524,17 @@ impl Service {
                 }
                 progress.current += 1;
                 progress.error_message = None;
+                let result = result.map_err(|error| {
+                    if !job.metadata_only && config.sources.contains_key(&comic.comic_type) {
+                        if let Err(storage_error) = self.with_store(|db| {
+                            db.record_follow_attempt(&job.folder, &comic.id, comic.comic_type)
+                        }) {
+                            return error
+                                .context(format!("Saving failed check time: {storage_error}"));
+                        }
+                    }
+                    error
+                });
                 match result.and_then(|info| {
                     apply_info(&mut comic, &info)?;
                     if job.metadata_only {
@@ -424,8 +543,18 @@ impl Service {
                         });
                     }
                     let time = find_update_time(&info);
+                    let chapters = &info["chapters"];
+                    let chapter_ids = chapters
+                        .is_object()
+                        .then(|| crate::local::chapter_ids(chapters));
                     let updated = self.with_store(|db| {
-                        db.apply_follow(&job.folder, &comic, time.as_deref(), config.traditional)
+                        db.apply_follow(
+                            &job.folder,
+                            &comic,
+                            time.as_deref(),
+                            chapter_ids.as_deref(),
+                            config.traditional,
+                        )
                     })?;
                     comic.last_update_time = time.or(comic.last_update_time.clone());
                     Ok(updated)
@@ -602,7 +731,7 @@ class UpdateTest extends ComicSource {
             await new Promise(resolve=>setTimeout(resolve,200));
             s.saveData('late',true);
         }
-        return {title:'New '+id,cover:'new-cover',tags:{author:['Author'],Artist:['Artist'],time:['ignored'],genre:['action'],'最后更新':['2026-11-16 12:00:00']}};
+        return {title:'New '+id,cover:'new-cover',chapters:s.loadData('chapters'),tags:{author:['Author'],Artist:['Artist'],time:['ignored'],genre:['action'],'最后更新':['2026-11-16 12:00:00']}};
     }};
 }
 "#;
@@ -640,7 +769,13 @@ class UpdateTest extends ComicSource {
                 },
             );
             service
-                .configure(None, false, false, HashMap::from([(42, "updates".into())]))
+                .configure(
+                    None,
+                    false,
+                    false,
+                    HashMap::from([(42, "updates".into())]),
+                    Schedule::default(),
+                )
                 .await?;
             Ok(Self { directory, service })
         }
@@ -686,11 +821,36 @@ class UpdateTest extends ComicSource {
         job.snapshots.borrow().clone()
     }
     #[test]
+    fn schedule_applies_startup_interval_and_local_clock_rules() -> Result<()> {
+        let schedule = Schedule::from_json(None)?;
+        assert!(schedule.eligible(AutomaticCheck::Startup, "00:00"));
+        assert!(schedule.eligible(AutomaticCheck::Regular, "00:00"));
+        assert!(!schedule.eligible(AutomaticCheck::FixedMinuteOnly, "00:00"));
+        assert!(!schedule.needs_check(Some(0), false, HOUR_MS * 24 - 1));
+        assert!(schedule.needs_check(Some(0), false, HOUR_MS * 24));
+        let schedule = Schedule::from_json(Some(
+            r#"{"checkOnStart":false,"intervalHours":6,"fixedTime":"23:59"}"#,
+        ))?;
+        assert!(!schedule.eligible(AutomaticCheck::Startup, "23:59"));
+        assert!(!schedule.eligible(AutomaticCheck::Regular, "23:58"));
+        assert!(schedule.eligible(AutomaticCheck::FixedMinuteOnly, "23:59"));
+        assert!(schedule.eligible(AutomaticCheck::Regular, "23:59"));
+        assert!(!schedule.needs_check(Some(0), false, HOUR_MS * 6 - 1));
+        assert!(schedule.needs_check(Some(0), false, HOUR_MS * 6));
+        assert!(!schedule.needs_check(Some(HOUR_MS * 8), false, HOUR_MS * 6));
+        assert!(schedule.needs_check(Some(HOUR_MS * 8), true, HOUR_MS * 6));
+        let startup = Schedule {
+            check_on_start: true,
+            ..schedule
+        };
+        assert!(startup.eligible(AutomaticCheck::Startup, "08:00"));
+        for invalid in ["24:00", "09:60", "9:00", "1x:00", "09:0"] {
+            assert!(!valid_fixed_time(invalid));
+        }
+        Ok(())
+    }
+    #[test]
     fn dates_and_tag_rules_match_existing_sources() {
-        assert!(!needs_check(Some(DAY_MS), false, DAY_MS * 2 - 1));
-        assert!(needs_check(Some(DAY_MS), false, DAY_MS * 2));
-        assert!(!needs_check(Some(DAY_MS * 3), false, DAY_MS * 2));
-        assert!(needs_check(Some(DAY_MS * 3), true, DAY_MS * 2));
         assert_eq!(
             normalize_time("2026-01-02 10:00:00"),
             Some("2026-1-2".into())
@@ -730,13 +890,46 @@ class UpdateTest extends ComicSource {
     }
 
     #[tokio::test]
-    async fn folder_check_retries_partial_failures_and_skips_recent_successes() -> Result<()> {
+    async fn same_day_grouped_chapters_report_once_and_metadata_refresh_keeps_the_baseline(
+    ) -> Result<()> {
+        let f = Fixture::open(&["ok"]).await?;
+        let set_chapters = |chapters: Value| {
+            f.service.runtime.evaluate(&format!(
+                "ComicSource.sources.updates.saveData('chapters',{chapters})"
+            ))
+        };
+        set_chapters(json!({"one":"First"}))?;
+        let job = f.service.start("Follow".into(), true, None).await?;
+        assert_eq!(finished(&job).await.updated, 0);
+        set_chapters(json!({"Volume":{"one":"First", "two":"Second"}}))?;
+        let job = f.service.refresh_metadata("Follow".into()).await?;
+        assert_eq!(finished(&job).await.updated, 1);
+        assert!(!f.comics()[0].has_new_update);
+        let job = f.service.start("Follow".into(), true, None).await?;
+        assert_eq!(finished(&job).await.updated, 1);
+        assert!(f.comics()[0].has_new_update);
+        set_chapters(json!({"Other volume":{"two":"Renamed"}, "First":{"one":"First"}}))?;
+        let job = f.service.start("Follow".into(), true, None).await?;
+        assert_eq!(finished(&job).await.updated, 0);
+        assert!(f.comics()[0].has_new_update);
+        f.service
+            .with_store(|db| db.on_read("ok", 42, "none", Some("Follow")))?;
+        let job = f.service.start("Follow".into(), true, None).await?;
+        assert_eq!(finished(&job).await.updated, 0);
+        assert!(!f.comics()[0].has_new_update);
+        f.service.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn folder_check_retries_partial_failures_and_honors_the_interval_afterwards() -> Result<()>
+    {
         let f = Fixture::open(&["ok", "retry", "bad"]).await?;
         let job = f.service.start("Follow".into(), true, None).await?;
         let p = finished(&job).await;
         assert_eq!(
             (p.total, p.current, p.updated, p.errors),
-            (3, 3, 2, 1),
+            (3, 3, 0, 1),
             "progress={} data={}",
             serde_json::to_string(&p)?,
             f.data()
@@ -751,15 +944,16 @@ class UpdateTest extends ComicSource {
             vec!["genre:action", "最后更新:2026-11-16 12:00:00"]
         );
         assert_eq!(ok.last_update_time.as_deref(), Some("2026-11-16"));
-        assert!(ok.has_new_update);
+        assert!(!ok.has_new_update);
         let bad = rows.iter().find(|c| c.id == "bad").unwrap();
         assert_eq!(bad.name, "Old");
         assert!(bad.last_check_time.is_none());
+        assert!(bad.last_attempt_time.is_some());
         let job = f.service.start("Follow".into(), false, None).await?;
         let p = finished(&job).await;
-        assert_eq!((p.total, p.current, p.skipped, p.errors), (3, 3, 2, 1));
+        assert_eq!((p.total, p.current, p.skipped, p.errors), (3, 3, 3, 0));
         assert_eq!(f.data()["attempts"]["ok"], 1);
-        assert_eq!(f.data()["attempts"]["bad"], 6);
+        assert_eq!(f.data()["attempts"]["bad"], 3);
         f.service.close().await;
         Ok(())
     }
@@ -805,7 +999,7 @@ class UpdateTest extends ComicSource {
                 }]),
             )
             .await?;
-        assert_eq!(finished(&job).await.updated, 1);
+        assert_eq!(finished(&job).await.updated, 0);
         tokio::time::sleep(Duration::from_millis(250)).await;
         assert!(f.data()["late"].is_null());
         assert!(f
@@ -827,6 +1021,7 @@ class UpdateTest extends ComicSource {
         assert_eq!(finished(&job).await.status, "cancelled");
         tokio::time::sleep(Duration::from_millis(80)).await;
         assert_eq!(f.data()["attempts"]["bad"], 1);
+        assert!(f.comics()[0].last_attempt_time.is_none());
         f.service.close().await;
         Ok(())
     }
@@ -857,27 +1052,130 @@ class UpdateTest extends ComicSource {
         Ok(())
     }
     #[tokio::test]
+    async fn startup_and_interval_changes_schedule_only_eligible_comics() -> Result<()> {
+        let f = Fixture::open(&["ok"]).await?;
+        let open_service = || {
+            Service::open_with_policy(
+                f.service.runtime.clone(),
+                f.service.store.clone(),
+                f.service.policy.clone(),
+            )
+        };
+        let service = open_service();
+        let sources = HashMap::from([(42, "updates".into())]);
+        let schedule = Schedule {
+            check_on_start: false,
+            ..Schedule::default()
+        };
+        let folder = Some("Follow".to_owned());
+        // Startup may also wait for a sync that was active at launch.
+        service
+            .configure(
+                folder.clone(),
+                true,
+                false,
+                sources.clone(),
+                schedule.clone(),
+            )
+            .await?;
+        for _ in 0..2 {
+            service
+                .configure(
+                    folder.clone(),
+                    false,
+                    false,
+                    sources.clone(),
+                    schedule.clone(),
+                )
+                .await?;
+            assert!(service.active.lock().unwrap().is_none());
+        }
+        service.close().await;
+
+        let service = open_service();
+        let schedule = Schedule {
+            fixed_time: "23:59".into(),
+            ..Schedule::default()
+        };
+        service
+            .configure(folder.clone(), false, false, sources.clone(), schedule)
+            .await?;
+        let startup = service.active.lock().unwrap().clone().unwrap();
+        assert_eq!(finished(&startup).await.current, 1);
+        assert_eq!(f.data()["attempts"]["ok"], 1);
+        // The new interval is applied to the previous successful check, even
+        // when the user changes it without restarting the application.
+        service.with_store(|db| {
+            Ok(db.db.execute(
+                "UPDATE Follow SET last_check_time = unixepoch('now') * 1000 - ?1",
+                [HOUR_MS * 2],
+            )?)
+        })?;
+        service
+            .configure(
+                folder,
+                false,
+                false,
+                sources,
+                Schedule {
+                    interval_hours: 1,
+                    ..Schedule::default()
+                },
+            )
+            .await?;
+        let rescheduled = service.active.lock().unwrap().clone().unwrap();
+        assert_eq!(finished(&rescheduled).await.skipped, 0);
+        assert_eq!(f.data()["attempts"]["ok"], 2);
+        service.close().await;
+        f.service.close().await;
+        Ok(())
+    }
+    #[tokio::test]
     async fn configuration_pauses_active_tasks_and_does_not_repeat_on_ui_notifications(
     ) -> Result<()> {
         let f = Fixture::open(&["slow"]).await?;
         let sources = HashMap::from([(42, "updates".into())]);
         f.service
-            .configure(Some("Follow".into()), false, false, sources.clone())
+            .configure(
+                Some("Follow".into()),
+                false,
+                false,
+                sources.clone(),
+                Schedule::default(),
+            )
             .await?;
         f.started("slow").await?;
         let job = f.service.active.lock().unwrap().clone().unwrap();
         f.service
-            .configure(Some("Follow".into()), true, false, sources.clone())
+            .configure(
+                Some("Follow".into()),
+                true,
+                false,
+                sources.clone(),
+                Schedule::default(),
+            )
             .await?;
         assert_eq!(finished(&job).await.status, "cancelled");
         assert!(f.service.start("Follow".into(), true, None).await.is_err());
         f.service
-            .configure(Some("Follow".into()), false, false, sources.clone())
+            .configure(
+                Some("Follow".into()),
+                false,
+                false,
+                sources.clone(),
+                Schedule::default(),
+            )
             .await?;
         let job = f.service.active.lock().unwrap().clone().unwrap();
         finished(&job).await;
         f.service
-            .configure(Some("Follow".into()), false, false, sources)
+            .configure(
+                Some("Follow".into()),
+                false,
+                false,
+                sources,
+                Schedule::default(),
+            )
             .await?;
         assert!(Arc::ptr_eq(
             &job,
@@ -892,7 +1190,7 @@ class UpdateTest extends ComicSource {
     async fn missing_sources_and_deleted_folders_do_not_recreate_favorites() -> Result<()> {
         let f = Fixture::open(&["ok"]).await?;
         f.service
-            .configure(None, false, false, HashMap::new())
+            .configure(None, false, false, HashMap::new(), Schedule::default())
             .await?;
         let job = f.service.start("Follow".into(), true, None).await?;
         assert_eq!(finished(&job).await.errors, 1);
@@ -922,11 +1220,17 @@ class UpdateTest extends ComicSource {
             },
         );
         service
-            .configure(None, false, false, HashMap::from([(42, "updates".into())]))
+            .configure(
+                None,
+                false,
+                false,
+                HashMap::from([(42, "updates".into())]),
+                Schedule::default(),
+            )
             .await?;
         let job = service.start("Follow".into(), true, None).await?;
         let p = finished(&job).await;
-        assert_eq!((p.errors, p.updated), (1, 1));
+        assert_eq!((p.errors, p.updated), (1, 0));
         assert_eq!(f.data()["attempts"]["hang"], 3);
         service.close().await;
         f.service.close().await;

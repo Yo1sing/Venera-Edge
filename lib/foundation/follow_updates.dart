@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:venera_edge/foundation/app.dart';
+import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/comic_source/comic_source.dart';
 import 'package:venera_edge/foundation/favorites.dart';
 import 'package:venera_edge/foundation/js_engine.dart';
@@ -51,6 +52,7 @@ class UpdateProgress {
 /// Bridges settings, task handles and snapshots. Rust owns scheduling and rules.
 abstract class FollowUpdatesBackend {
   static Future<backend.FollowUpdateService>? _opening;
+  static Future<void> _pendingConfiguration = Future.value();
   static bool paused = false;
   static bool restoring = false;
   static String? automaticFolder;
@@ -109,16 +111,28 @@ abstract class FollowUpdatesBackend {
         paused: paused,
         traditional: App.locale.countryCode == 'TW',
         sourceTypesJson: _sourceTypes,
+        scheduleJson: jsonEncode({
+          'checkOnStart': appdata.settings['followUpdatesCheckOnStart'],
+          'intervalHours': appdata.settings['followUpdatesCheckIntervalHours'],
+          'fixedTime': appdata.settings['followUpdatesCheckFixedTime'],
+        }),
       );
 
-  static Future<void> configure() async {
-    if (restoring) return;
-    final service = await _service();
-    if (!restoring) await _configure(service);
+  static Future<void> configure() {
+    final update = _pendingConfiguration.then((_) async {
+      if (restoring) return;
+      final service = await _service();
+      if (!restoring) await _configure(service);
+    });
+    // A slow folder cancellation must not apply an older configuration after
+    // the user has picked a different interval or folder.
+    _pendingConfiguration = update.catchError((Object _) {});
+    return update;
   }
 
   /// Await before closing/replacing the favorite database during a restore.
   static Future<void> close() async {
+    await _pendingConfiguration;
     final opening = _opening;
     _opening = null;
     if (opening == null) return;
