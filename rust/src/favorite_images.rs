@@ -105,7 +105,7 @@ pub(crate) fn start(
     favorite: Favorite,
 ) -> Result<Task> {
     favorite.validate()?;
-    Task::spawn(engine.clone(), move |state, id| async move {
+    Task::spawn(engine.clone(), false, move |state, id| async move {
         let _guard = crate::http_policy::serial(&favorite.lock_key(&cache_path)).await;
         let local_copy = {
             let _root = crate::local_storage::FILES.read().await;

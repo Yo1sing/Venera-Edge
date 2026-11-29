@@ -18,6 +18,14 @@ import 'package:venera_edge/utils/io.dart' show FileExtension;
 
 export 'script_bridge.dart' show JSInvokable;
 
+class _ProbeSession extends ScriptSession {
+  _ProbeSession(super.runtime);
+
+  @override
+  Future<dynamic> evaluate(String source) =>
+      runtime.evaluateInBackground(source: source).then(decodeJson);
+}
+
 class JavaScriptRuntimeException implements Exception {
   final String message;
   JavaScriptRuntimeException(this.message);
@@ -35,7 +43,48 @@ class JsEngine with JsUiApi, Init {
   Timer? _systemProxyRefresh;
   int _networkRevision = 0;
 
-  backend.ScriptRuntime get runtime => _session!.runtime;
+  static final _probeSessionKey = Object();
+  ScriptSession? get _currentSession =>
+      Zone.current[_probeSessionKey] as ScriptSession? ?? _session;
+
+  backend.ScriptRuntime get runtime => _currentSession!.runtime;
+
+  /// Keep temporary source state across all stages without holding the live
+  /// reader's source open if a script callback never returns.
+  Future<T> withSourceProbe<T>(
+    String key,
+    Future<T> Function() operation, {
+    required Future<void> cancelled,
+    required Duration timeout,
+  }) async {
+    ScriptSession? probe;
+    var finished = false;
+    Future<void> prepare() async {
+      final worker = await _session!.runtime.openSourceProbe(key: key);
+      if (finished) {
+        worker.close();
+        worker.dispose();
+        return;
+      }
+      final session = probe = _ProbeSession(worker);
+      unawaited(_listen(session));
+      await session.evaluate(
+        'ComicSource.sources[${jsonEncode(key)}].init?.()',
+      );
+    }
+
+    try {
+      final ready = await Future.any([
+        prepare().timeout(timeout).then((_) => true),
+        cancelled.then((_) => false),
+      ]);
+      if (!ready) throw StateError('Cancelled');
+      return await runZoned(operation, zoneValues: {_probeSessionKey: probe!});
+    } finally {
+      finished = true;
+      probe?.close();
+    }
+  }
 
   static void reset() {
     _cache?.dispose();
@@ -255,7 +304,7 @@ class JsEngine with JsUiApi, Init {
   }
 
   dynamic runCode(String js, [String? name]) =>
-      (_session ?? (throw StateError('JS runtime is not initialized')))
+      (_currentSession ?? (throw StateError('JS runtime is not initialized')))
           .evaluate(js);
 
   Future<Map<String, dynamic>> parseSource(String code) async {

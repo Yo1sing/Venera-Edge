@@ -25,6 +25,7 @@ import 'package:venera_edge/foundation/log.dart';
 import 'package:venera_edge/foundation/source_update_service.dart';
 import 'package:venera_edge/src/rust/api/http.dart' show HttpCancellation;
 import 'package:venera_edge/network/cookie_jar.dart';
+import 'package:venera_edge/pages/source_check.dart';
 import 'package:venera_edge/pages/webview.dart';
 import 'package:venera_edge/utils/io.dart';
 import 'package:venera_edge/utils/translations.dart';
@@ -1695,6 +1696,7 @@ class _SliverComicSourceState extends State<_SliverComicSource> {
         SliverToBoxAdapter(
           child: Column(children: buildSourceSettings().toList()),
         ),
+        SliverToBoxAdapter(child: SourceCheckTile(source: source)),
         SliverToBoxAdapter(child: Column(children: _buildAccount().toList())),
       ],
     );

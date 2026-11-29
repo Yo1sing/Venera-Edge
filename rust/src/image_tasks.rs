@@ -9,6 +9,7 @@ static THUMBNAIL_REQUESTS: tokio::sync::Semaphore = tokio::sync::Semaphore::cons
 pub struct Request {
     pub cancellation: Arc<HttpCancellation>,
     pub sender: tokio::sync::mpsc::Sender<ImageProgress>,
+    pub probe: bool,
 }
 impl Request {
     pub fn progress(&self, current: u64, total: Option<u64>) {
@@ -69,9 +70,7 @@ impl Task {
     pub fn cancel(&self) {
         self.state.cancellation.cancel();
         if !self.finished.load(std::sync::atomic::Ordering::Relaxed) {
-            let _ = self
-                .engine
-                .evaluate(&format!("__images.cancel({})", json!(self.id)));
+            self.engine.cancel_image(&self.id);
         }
     }
     pub async fn cancel_and_wait(&self) {
@@ -83,6 +82,33 @@ impl Task {
             }
         }
     }
+    /// Read the current response through the source's image hooks without
+    /// joining a reader transfer or looking up or replacing its disk entry.
+    pub fn probe(
+        engine: Arc<crate::script::Engine>,
+        image: String,
+        source: String,
+        comic: String,
+        chapter: String,
+    ) -> Result<Self> {
+        Self::spawn(engine.clone(), true, move |state, id| async move {
+            let _source = engine.source_lock(&source).read_owned().await;
+            let bytes = fetch(
+                &engine,
+                &state,
+                &id,
+                &image,
+                Some(&source),
+                &comic,
+                &chapter,
+                false,
+            )
+            .await?;
+            anyhow::ensure!(!bytes.is_empty(), "Empty image data");
+            Ok(bytes)
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         engine: Arc<crate::script::Engine>,
@@ -95,7 +121,7 @@ impl Task {
         thumbnail: bool,
         interactive: bool,
     ) -> Result<Self> {
-        Self::spawn(engine.clone(), move |state, id| async move {
+        Self::spawn(engine.clone(), false, move |state, id| async move {
             let key = cache_key(&image, source.as_deref(), &comic, &chapter, thumbnail);
             let cache = crate::cache::shared(&data_path, &cache_path)?;
             let generation = cache
@@ -151,12 +177,16 @@ impl Task {
         })
     }
 
-    pub(crate) fn spawn<F, Fut>(engine: Arc<crate::script::Engine>, work: F) -> Result<Self>
+    pub(crate) fn spawn<F, Fut>(
+        engine: Arc<crate::script::Engine>,
+        probe: bool,
+        work: F,
+    ) -> Result<Self>
     where
         F: FnOnce(Arc<Request>, String) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<Vec<u8>>> + Send + 'static,
     {
-        Self::spawn_managed(engine, move |state, id| {
+        Self::spawn_managed(engine, probe, move |state, id| {
             let cancel = state.cancellation.clone();
             async move {
                 tokio::select! {
@@ -168,7 +198,11 @@ impl Task {
         })
     }
 
-    pub(crate) fn spawn_managed<F, Fut>(engine: Arc<crate::script::Engine>, work: F) -> Result<Self>
+    pub(crate) fn spawn_managed<F, Fut>(
+        engine: Arc<crate::script::Engine>,
+        probe: bool,
+        work: F,
+    ) -> Result<Self>
     where
         F: FnOnce(Arc<Request>, String) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = Result<Vec<u8>>> + Send + 'static,
@@ -177,6 +211,7 @@ impl Task {
         let state = Arc::new(Request {
             cancellation: Arc::new(HttpCancellation::new()),
             sender,
+            probe,
         });
         let worker = state.clone();
         let id = uuid::Uuid::new_v4().to_string();

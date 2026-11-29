@@ -67,6 +67,7 @@ class ComicSourceParser {
       _getValue("comic.enableTagsTranslate") ?? false,
       _parseStarRatingFunc(),
       _parseArchiveDownloader(),
+      generation: metadata['generation'] as String?,
     );
 
     return source;
@@ -283,7 +284,9 @@ class ComicSourceParser {
                     (data['comics'] as List).map((e) {
                       return Comic.fromJson(e, _key!);
                     }).toList(),
-                    data['viewMore'],
+                    data['viewMore'] == null
+                        ? null
+                        : PageJumpTarget.parse(_key!, data['viewMore']),
                   ),
                 );
               }

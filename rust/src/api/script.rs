@@ -6,6 +6,21 @@ pub struct ScriptRuntime {
     pub(crate) inner: std::sync::Arc<crate::script::Engine>,
 }
 impl ScriptRuntime {
+    /// A private worker for one readability check. Only the source code and
+    /// persistent account/settings stores are shared with the reader.
+    pub fn open_source_probe(&self, key: String) -> Result<Self> {
+        let code = crate::script::unpack(&serde_json::from_str(&self.inner.evaluate(
+            &format!("__sources.codes.get({})", serde_json::to_string(&key)?),
+        )?)?)?;
+        anyhow::ensure!(code.is_string(), "Source is no longer installed");
+        let mut options = self.inner.options()?;
+        options.probe = true;
+        let worker = crate::script::Engine::open(options)?;
+        worker.evaluate(&format!("__sources.install({code})"))?;
+        Ok(Self {
+            inner: std::sync::Arc::new(worker),
+        })
+    }
     pub fn open(options_json: String) -> Result<Self> {
         Ok(Self {
             inner: std::sync::Arc::new(crate::script::Engine::open(serde_json::from_str(
@@ -29,6 +44,11 @@ impl ScriptRuntime {
     }
     #[flutter_rust_bridge::frb(sync)]
     pub fn evaluate(&self, source: String) -> Result<String> {
+        self.inner.evaluate(&source)
+    }
+    /// Dispatch probe callbacks off the Flutter UI thread so even synchronous
+    /// source code can be interrupted by closing its worker.
+    pub fn evaluate_in_background(&self, source: String) -> Result<String> {
         self.inner.evaluate(&source)
     }
     #[flutter_rust_bridge::frb(sync)]
@@ -73,7 +93,7 @@ impl ScriptRuntime {
         self.inner.promise(id).await
     }
     pub async fn next_event(&self) -> Option<String> {
-        self.inner.events.lock().await.recv().await
+        self.inner.next_event().await
     }
     #[flutter_rust_bridge::frb(sync)]
     pub fn resolve_event(&self, id: u64, value_json: String, error: Option<String>) -> Result<()> {

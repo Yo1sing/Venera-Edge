@@ -252,7 +252,7 @@ globalThis.__sources = {
             wrap(source.comic, name, false);
         const token = String(this.next++);
         const generation = String(this.next++);
-        const metadata = this.metadata(source);
+        const metadata = { ...this.metadata(source), generation };
         const visited = new Set();
         const transferable = value => {
             if (!value || typeof value !== 'object')

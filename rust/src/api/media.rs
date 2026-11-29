@@ -11,6 +11,24 @@ pub struct ImageTransfer {
     pub(crate) inner: crate::image_tasks::Task,
 }
 impl ImageTransfer {
+    pub fn start_probe(
+        runtime: &crate::api::script::ScriptRuntime,
+        image: String,
+        source: String,
+        comic: String,
+        chapter: String,
+    ) -> Result<Self> {
+        Ok(Self {
+            inner: crate::image_tasks::Task::probe(
+                runtime.inner.clone(),
+                image,
+                source,
+                comic,
+                chapter,
+            )?,
+        })
+    }
+
     pub fn start_view(
         runtime: &crate::api::script::ScriptRuntime,
         data_path: String,

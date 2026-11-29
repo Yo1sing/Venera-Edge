@@ -14,6 +14,7 @@ import 'package:venera_edge/foundation/source_data.dart';
 import 'package:venera_edge/foundation/app.dart';
 import 'package:venera_edge/foundation/appdata.dart';
 import 'package:venera_edge/foundation/comic_type.dart';
+import 'package:venera_edge/foundation/comic_source/availability.dart';
 import 'package:venera_edge/foundation/comic_source/source_library.dart';
 import 'package:venera_edge/foundation/history.dart';
 import 'package:venera_edge/foundation/res.dart';
@@ -122,9 +123,19 @@ class ComicSourceManager with ChangeNotifier, Init {
         rethrow;
       }
       if (_backend.snapshot() != encoded) continue;
+      final generations = {
+        for (final source in sources) source.key: source.generation,
+      };
+      final changed = [
+        for (final previous in _sources)
+          if (generations[previous.key] != previous.generation) previous.key,
+      ];
       _sources
         ..clear()
         ..addAll(sources);
+      for (final key in changed) {
+        SourceCheckManager.instance.clear(key);
+      }
       _readUpdates(snapshot);
       final pages =
           jsonDecode(
@@ -142,10 +153,20 @@ class ComicSourceManager with ChangeNotifier, Init {
     }
   }
 
-  Future<void> _apply(Future<String> operation, {bool added = false}) async {
+  Future<void> _apply(
+    Future<String> operation, {
+    bool added = false,
+    bool checkReadability = true,
+  }) async {
     final metadata = jsonDecode(await operation);
     await appdata.reloadSourceSettings();
     await _refresh(added: added ? metadata['key'] : null);
+    final source = find(metadata['key']);
+    if (checkReadability &&
+        source != null &&
+        source.generation == metadata['generation']) {
+      unawaited(SourceCheckManager.instance.check(source));
+    }
     await appdata.saveData(false);
     DataSync().onDataChanged();
   }
@@ -182,6 +203,7 @@ class ComicSourceManager with ChangeNotifier, Init {
       cancellation: cancellation,
     ),
     added: mode == 'install',
+    checkReadability: mode != 'bind',
   );
 
   Future<void> save(String key, String code, HttpCancellation cancellation) =>
@@ -349,6 +371,9 @@ class ComicSource {
 
   final String version;
 
+  /// Identifies the active script, including edits that retain its version.
+  final String? generation;
+
   final CommentsLoader? commentsLoader;
 
   final SendCommentFunc? sendCommentFunc;
@@ -454,8 +479,9 @@ class ComicSource {
     this.enableTagsSuggestions,
     this.enableTagsTranslate,
     this.starRatingFunc,
-    this.archiveDownloader,
-  );
+    this.archiveDownloader, {
+    this.generation,
+  });
 }
 
 class AccountConfig {

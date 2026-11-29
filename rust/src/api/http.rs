@@ -434,8 +434,8 @@ async fn request(
         Some(session) => session.headers(url.as_str(), &headers)?,
         None => headers.clone(),
     };
-    let bypass_cache = policy::header(&headers, "cache-time") == Some("no");
-    if bypass_cache {
+    let cache_time = policy::header(&headers, "cache-time");
+    if cache_time == Some("no") {
         policy::remove(&policy::key(
             url.as_str(),
             &initial_headers,
@@ -446,11 +446,11 @@ async fn request(
         && !has_upload
         && body.is_none()
         && policy::header(&headers, "range").is_none()
-        && !bypass_cache;
+        && !matches!(cache_time, Some("no" | "no-store"));
     let key = cacheable.then(|| policy::key(url.as_str(), &initial_headers, &cache_partition));
     if let Some(cached) = key
         .as_ref()
-        .and_then(|k| policy::get(k, policy::header(&headers, "cache-time") == Some("long")))
+        .and_then(|k| policy::get(k, cache_time == Some("long")))
     {
         let mut headers = cached.headers;
         headers.push(HttpHeader {

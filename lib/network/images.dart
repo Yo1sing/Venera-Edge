@@ -139,6 +139,23 @@ abstract class ImageDownloader {
     );
   }
 
+  /// A fresh transfer with the source's page-image hooks. Cancelling its
+  /// subscription only affects this probe, even if a reader is on that page.
+  static Stream<ImageDownloadProgress> probeComicImage(
+    String imageKey,
+    String sourceKey,
+    String cid,
+    String eid,
+  ) => _transfer(
+    () => backend.ImageTransfer.startProbe(
+      runtime: JsEngine().runtime,
+      image: imageKey,
+      source: sourceKey,
+      comic: cid,
+      chapter: eid,
+    ),
+  );
+
   static Stream<ImageDownloadProgress> _shared(
     String key,
     String resource,

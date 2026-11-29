@@ -52,7 +52,7 @@ pub(crate) fn start(
     view: View,
 ) -> Result<Task> {
     let paths = Paths { data, cache, local };
-    Task::spawn_managed(engine.clone(), move |state, _| async move {
+    Task::spawn_managed(engine.clone(), false, move |state, _| async move {
         let bytes = tokio::select! {
             biased;
             _ = state.cancellation.cancelled() => anyhow::bail!("Image request cancelled"),

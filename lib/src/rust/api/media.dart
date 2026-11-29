@@ -92,6 +92,20 @@ abstract class ImageTransfer implements RustOpaqueInterface {
     favoriteJson: favoriteJson,
   );
 
+  static Future<ImageTransfer> startProbe({
+    required ScriptRuntime runtime,
+    required String image,
+    required String source,
+    required String comic,
+    required String chapter,
+  }) => RustLib.instance.api.crateApiMediaImageTransferStartProbe(
+    runtime: runtime,
+    image: image,
+    source: source,
+    comic: comic,
+    chapter: chapter,
+  );
+
   static Future<ImageTransfer> startView({
     required ScriptRuntime runtime,
     required String dataPath,

@@ -9,6 +9,7 @@ import 'package:venera_edge/src/rust/frb_generated.dart';
 import 'package:venera_edge/src/rust/api/script.dart' as scripts;
 import 'package:venera_edge/src/rust/api/media.dart' as media;
 import 'package:venera_edge/src/rust/api/cache.dart' as cache;
+import 'package:venera_edge/src/rust/api/cookies.dart' as cookies;
 import 'package:venera_edge/src/rust/api/archive.dart' as archives;
 import 'package:venera_edge/src/rust/api/comic_queue.dart' as downloads;
 import 'package:venera_edge/src/rust/api/local.dart' as local;
@@ -611,6 +612,137 @@ void main() {
       } finally {
         session.close();
         runtime.dispose();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'source image probe preserves reader caches and runs source hooks',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('venera_probe_');
+      final runtime = await scripts.ScriptRuntime.open(
+        optionsJson: runtimeOptions(directory.path),
+      );
+      // The app keeps its cookie jar open. The session generation partitions
+      // HTTP cache keys, so hold the same jar throughout this test as well.
+      final jar = cookies.CookieStore.open(path: '${directory.path}/cookie.db');
+      final session = ScriptSession(runtime);
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final base = 'http://127.0.0.1:${server.port}';
+      var version = 1;
+      var broken = false;
+      var requests = 0;
+      final slowStarted = Completer<void>();
+      final releaseSlow = Completer<void>();
+      final subscription = server.listen((request) async {
+        requests++;
+        if (request.uri.path == '/slow') {
+          slowStarted.complete();
+          await releaseSlow.future;
+        }
+        if (request.uri.path == '/gate') {
+          request.response.write(version);
+        } else if (broken || request.headers.value('x-page-key') != 'page') {
+          request.response.statusCode = 404;
+        } else {
+          request.response.add([version]);
+        }
+        await request.response.close();
+      });
+      scripts.ScriptRuntime? worker;
+      Future<media.ImageProgress> finish(media.ImageTransfer transfer) async {
+        try {
+          while (true) {
+            final event = await transfer.next().timeout(
+              const Duration(seconds: 5),
+            );
+            if (event == null) throw StateError('Missing terminal image event');
+            if (event.bytes != null || event.error != null) return event;
+          }
+        } finally {
+          transfer.dispose();
+        }
+      }
+
+      Future<media.ImageTransfer> reader() => media.ImageTransfer.start(
+        runtime: runtime,
+        dataPath: directory.path,
+        cachePath: directory.path,
+        image: 'page',
+        source: 'fixture',
+        comic: 'book',
+        chapter: 'ep',
+        thumbnail: false,
+      );
+      Future<media.ImageTransfer> probe(String key) =>
+          media.ImageTransfer.startProbe(
+            runtime: worker!,
+            image: key,
+            source: 'fixture',
+            comic: 'book',
+            chapter: 'ep',
+          );
+      // Seed and inspect the same source HTTP cache keys as the image hook.
+      Future<dynamic> cachedGate() async => await session.evaluate(
+        "Network.get('$base/gate', {'cache-time':'long'}).then(r=>r.body)",
+      );
+      Future<dynamic> cachedPage() async => await session.evaluate(
+        "Network.fetchBytes('GET', '$base/image', "
+        "{'cache-time':'long','x-page-key':'page'}).then(r=>r.body)",
+      );
+      try {
+        await runtime.parseSource(
+          code:
+              '''
+        class Fixture extends ComicSource {
+          name='Probe fixture'; key='fixture'; version='1.0.0';
+          comic = { onImageLoad: async (key, comic, ep) => {
+            if (comic !== 'book' || ep !== 'ep') throw Error('Wrong chapter');
+            const gate = await Network.get('$base/gate', {'cache-time':'long'});
+            const page = {
+              url: '$base/' + (key === 'slow' ? 'slow' : 'image'),
+              headers: {'cache-time':'long','x-page-key':'page'},
+              onResponse: bytes => [+gate.body, ...new Uint8Array(bytes), 99]
+            };
+            return key === 'fallback'
+              ? { url: '$base/broken', onLoadFailed: () => page } : page;
+          }};
+        }
+      ''',
+        );
+        worker = await runtime.openSourceProbe(key: 'fixture');
+        expect((await finish(await reader())).bytes, [1, 1, 99]);
+        expect(await cachedGate(), '1');
+        expect(await cachedPage(), [1]);
+        final afterWarmup = requests;
+        expect(await cachedGate(), '1');
+        expect(await cachedPage(), [1]);
+        expect(requests, afterWarmup);
+        version = 2;
+        expect((await finish(await probe('page'))).bytes, [2, 2, 99]);
+        expect((await finish(await probe('fallback'))).bytes, [2, 2, 99]);
+        broken = true;
+        expect((await finish(await probe('page'))).error, contains('404'));
+        final afterProbe = requests;
+        expect((await finish(await reader())).bytes, [1, 1, 99]);
+        expect(await cachedGate(), '1');
+        expect(await cachedPage(), [1]);
+        expect(requests, afterProbe);
+
+        final slow = await probe('slow');
+        await slowStarted.future.timeout(const Duration(seconds: 5));
+        slow.cancel();
+        expect((await finish(slow)).error, contains('cancelled'));
+      } finally {
+        releaseSlow.complete();
+        worker?.close();
+        worker?.dispose();
+        runtime.close();
+        runtime.dispose();
+        jar.dispose();
+        await subscription.cancel();
+        await server.close(force: true);
         await directory.delete(recursive: true);
       }
     },

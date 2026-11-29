@@ -25,6 +25,10 @@ pub struct Options {
     pub worker_depth: u32,
     #[serde(default)]
     pub validation: bool,
+    /// Source readability workers must observe the network without changing
+    /// the HTTP entries used by the reader, including requests inside hooks.
+    #[serde(skip)]
+    pub probe: bool,
     pub data_path: String,
     pub version: String,
     pub locale: String,
@@ -47,6 +51,7 @@ impl Options {
 type Reply = mpsc::SyncSender<Result<String>>;
 enum Command {
     Eval(String, Reply),
+    CancelImage(String),
     PrepareSource(String, Reply),
     Configure(Box<Options>, Reply),
     Settle(u64, Result<Value>),
@@ -183,6 +188,10 @@ impl Engine {
                                 let result = context.with(|ctx| evaluate(&ctx, &code));
                                 let _ = reply.send(result);
                             }
+                            Ok(Command::CancelImage(id)) => context.with(|ctx| {
+                                let _ =
+                                    ctx.eval::<(), _>(format!("__images.cancel({})", json!(id)));
+                            }),
                             Ok(Command::PrepareSource(code, reply)) => {
                                 let previous = host.borrow().options.validation;
                                 host.borrow_mut().options.validation = true;
@@ -278,6 +287,11 @@ impl Engine {
             .or_default()
             .clone()
     }
+    pub fn cancel_image(&self, id: &str) {
+        // A synchronous Flutter cancellation must also return while a source
+        // callback is still running on this worker's QuickJS thread.
+        let _ = self.commands.send(Command::CancelImage(id.to_owned()));
+    }
     /// A cancellable source worker has its own JS heap and host requests. Account,
     /// settings and cookies still use the same persistent stores. Platform events
     /// are delivered through the application's existing event listener.
@@ -304,6 +318,17 @@ impl Engine {
         let mut stopped = self.stopped.clone();
         if !*stopped.borrow_and_update() {
             let _ = stopped.changed().await;
+        }
+    }
+    pub async fn next_event(&self) -> Option<String> {
+        let mut stopped = self.stopped.clone();
+        if *stopped.borrow_and_update() {
+            return None;
+        }
+        let mut events = self.events.lock().await;
+        tokio::select! {
+            event = events.recv() => event,
+            _ = stopped.changed() => None,
         }
     }
     pub fn query(&self, code: String) -> Result<String> {
@@ -898,14 +923,16 @@ async fn http(options: &Options, data: &Value) -> Result<Value> {
     };
     let image_request = data["_requestId"]
         .as_str()
-        .and_then(crate::image_tasks::request);
-    if image_request.is_some() {
-        // Image transfers cache the completed source result on disk. A second
-        // HTTP-body cache could replay old bytes after a reader refresh.
+        .map(|id| crate::image_tasks::request(id).context("Image request cancelled"))
+        .transpose()?;
+    let probe = options.probe || image_request.as_ref().is_some_and(|request| request.probe);
+    if probe || image_request.is_some() {
+        // A probe leaves both caches untouched. Reader image transfers manage
+        // their own disk entries and invalidate stale HTTP responses on reload.
         headers.retain(|header| !header.name.eq_ignore_ascii_case("cache-time"));
         headers.push(HttpHeader {
             name: "cache-time".into(),
-            value: "no".into(),
+            value: if probe { "no-store" } else { "no" }.into(),
         });
     }
     let cancellation = image_request
@@ -1007,6 +1034,7 @@ mod tests {
         Options {
             worker_depth: 0,
             validation: false,
+            probe: false,
             data_path: path.into(),
             version: "1.6.3".into(),
             locale: "zh_CN".into(),

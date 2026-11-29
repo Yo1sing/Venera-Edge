@@ -66,6 +66,10 @@ abstract class ScriptRuntime implements RustOpaqueInterface {
 
   String evaluate({required String source});
 
+  /// Dispatch probe callbacks off the Flutter UI thread so even synchronous
+  /// source code can be interrupted by closing its worker.
+  Future<String> evaluateInBackground({required String source});
+
   Future<void> initializeSource({required String key});
 
   String invoke({required int id, required String argumentsJson});
@@ -76,6 +80,10 @@ abstract class ScriptRuntime implements RustOpaqueInterface {
       .instance
       .api
       .crateApiScriptScriptRuntimeOpen(optionsJson: optionsJson);
+
+  /// A private worker for one readability check. Only the source code and
+  /// persistent account/settings stores are shared with the reader.
+  Future<ScriptRuntime> openSourceProbe({required String key});
 
   Future<String> parseSource({required String code});
 
