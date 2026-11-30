@@ -122,7 +122,7 @@ class NaviPaneState extends State<NaviPane>
 
   bool _requestedNativeDockSupport = false;
   bool? _supportsNativeDock;
-  double _nativeDockContentHeight = 64;
+  double? _nativeDockHeight;
 
   double get bottomBarHeight {
     if (!_floatingBottomBar) {
@@ -130,8 +130,8 @@ class NaviPaneState extends State<NaviPane>
     }
     if (Theme.of(context).platform == TargetPlatform.iOS &&
         _supportsNativeDock != false) {
-      return _nativeDockContentHeight +
-          MediaQuery.viewPaddingOf(context).bottom;
+      return _nativeDockHeight ??
+          (64 + MediaQuery.viewPaddingOf(context).bottom);
     }
     return prism.NavigationDock.insetOf(context);
   }
@@ -180,9 +180,9 @@ class NaviPaneState extends State<NaviPane>
     mainViewUpdateHandler?.call();
   }
 
-  void _setNativeDockContentHeight(double height) {
-    if (height <= 0 || height == _nativeDockContentHeight) return;
-    _nativeDockContentHeight = height;
+  void _setNativeDockHeight(double height) {
+    if (height <= 0 || height == _nativeDockHeight) return;
+    _nativeDockHeight = height;
     mainViewUpdateHandler?.call();
   }
 
@@ -801,10 +801,8 @@ class _NaviMainViewState extends State<_NaviMainView> {
                         selectedIndex: state.currentPage,
                         brightness: theme.brightness,
                         tintColor: theme.colorScheme.primary,
-                        bottomInset: media.viewPadding.bottom,
                         onSelected: state.updatePage,
-                        onContentHeightChanged:
-                            state._setNativeDockContentHeight,
+                        onHeightChanged: state._setNativeDockHeight,
                         onUnavailable: state._nativeDockUnavailable,
                       ),
                     ),
@@ -824,9 +822,8 @@ class _NativeNavigationDock extends StatefulWidget {
     required this.selectedIndex,
     required this.brightness,
     required this.tintColor,
-    required this.bottomInset,
     required this.onSelected,
-    required this.onContentHeightChanged,
+    required this.onHeightChanged,
     required this.onUnavailable,
   });
 
@@ -835,9 +832,8 @@ class _NativeNavigationDock extends StatefulWidget {
   final int selectedIndex;
   final Brightness brightness;
   final Color tintColor;
-  final double bottomInset;
   final ValueChanged<int> onSelected;
-  final ValueChanged<double> onContentHeightChanged;
+  final ValueChanged<double> onHeightChanged;
   final VoidCallback onUnavailable;
 
   Map<String, Object> get configuration => {
@@ -845,7 +841,6 @@ class _NativeNavigationDock extends StatefulWidget {
     'selectedIndex': selectedIndex,
     'brightness': brightness.name,
     'tintColor': tintColor.toARGB32(),
-    'bottomInset': bottomInset,
   };
 
   @override
@@ -875,7 +870,7 @@ class _NativeNavigationDockState extends State<_NativeNavigationDock> {
       case 'heightChanged':
         final height = call.arguments;
         if (height is num && height.isFinite) {
-          widget.onContentHeightChanged(height.toDouble() - widget.bottomInset);
+          widget.onHeightChanged(height.toDouble());
         }
     }
   }
@@ -900,7 +895,6 @@ class _NativeNavigationDockState extends State<_NativeNavigationDock> {
     if (widget.selectedIndex != oldWidget.selectedIndex ||
         widget.brightness != oldWidget.brightness ||
         widget.tintColor != oldWidget.tintColor ||
-        widget.bottomInset != oldWidget.bottomInset ||
         !widget.labels.isEqualTo(oldWidget.labels)) {
       unawaited(_update());
     }
@@ -917,6 +911,8 @@ class _NativeNavigationDockState extends State<_NativeNavigationDock> {
   Widget build(BuildContext context) {
     return UiKitView(
       viewType: _NativeNavigationDock.viewType,
+      // The Dock is a fixed overlay. UIKit handles its entire touch sequence.
+      gestureBlockingPolicy: UiKitViewGestureBlockingPolicy.doNotBlockGesture,
       creationParams: widget.configuration,
       creationParamsCodec: const StandardMessageCodec(),
       onPlatformViewCreated: _viewCreated,

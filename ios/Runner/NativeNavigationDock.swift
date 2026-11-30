@@ -29,7 +29,6 @@ private final class NativeNavigationDock: UIView, @preconcurrency FlutterPlatfor
   private let tabBar = UITabBar()
   private let channel: FlutterMethodChannel
   private var labels: [String] = []
-  private var bottomInset: CGFloat = 0
   private var reportsHeight = false
   private var reportedHeight: CGFloat?
 
@@ -47,9 +46,14 @@ private final class NativeNavigationDock: UIView, @preconcurrency FlutterPlatfor
         result(FlutterMethodNotImplemented)
         return
       }
-      // Dart installs its channel handler before sending the first update.
-      self?.reportsHeight = true
-      self?.apply(call.arguments)
+      if let self {
+        // Dart installs its channel handler before sending the first update.
+        if !self.reportsHeight {
+          self.reportsHeight = true
+          self.setNeedsLayout()
+        }
+        self.apply(call.arguments)
+      }
       result(nil)
     }
   }
@@ -79,6 +83,7 @@ private final class NativeNavigationDock: UIView, @preconcurrency FlutterPlatfor
         return item
       }
       tabBar.setItems(items, animated: false)
+      setNeedsLayout()
     }
     if let index = state["selectedIndex"] as? Int,
        let items = tabBar.items, items.indices.contains(index),
@@ -86,30 +91,41 @@ private final class NativeNavigationDock: UIView, @preconcurrency FlutterPlatfor
       tabBar.selectedItem = items[index]
     }
     if let brightness = state["brightness"] as? String {
-      overrideUserInterfaceStyle = brightness == "dark" ? .dark : .light
+      let style: UIUserInterfaceStyle = brightness == "dark" ? .dark : .light
+      if overrideUserInterfaceStyle != style {
+        overrideUserInterfaceStyle = style
+      }
     }
     if let tint = state["tintColor"] as? NSNumber {
       let argb = tint.uint32Value
-      tabBar.tintColor = UIColor(
+      let color = UIColor(
         red: CGFloat((argb >> 16) & 0xff) / 255, green: CGFloat((argb >> 8) & 0xff) / 255,
         blue: CGFloat(argb & 0xff) / 255, alpha: CGFloat(argb >> 24) / 255)
+      if tabBar.tintColor != color {
+        tabBar.tintColor = color
+      }
     }
-    if let inset = state["bottomInset"] as? NSNumber {
-      bottomInset = CGFloat(inset.doubleValue)
-    }
+  }
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    setNeedsLayout()
+  }
+
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
     setNeedsLayout()
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     guard bounds.width > 0 else { return }
-    // Place the control above the device inset, so UIKit measures the bar alone.
-    tabBar.frame = CGRect(
-      x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - bottomInset))
-    guard reportsHeight else { return }
+    // Let UIKit lay out the floating bar against the screen's bottom safe area.
+    tabBar.frame = bounds
+    guard reportsHeight, window != nil else { return }
     let size = tabBar.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude))
-    let height = ceil(size.height + bottomInset)
-    guard size.height > 0, height != reportedHeight else { return }
+    let height = ceil(size.height)
+    guard height.isFinite, height > 0, height != reportedHeight else { return }
     reportedHeight = height
     channel.invokeMethod("heightChanged", arguments: Double(height))
   }

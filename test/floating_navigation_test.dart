@@ -68,6 +68,7 @@ void main() {
         ) async {
           if (call.method == 'create') {
             expect(call.arguments['viewType'], viewType);
+            expect(call.arguments['gestureBlockingPolicy'], 'doNotBlockGesture');
             final view = MethodChannel('$viewType/${call.arguments['id']}');
             created.add(view);
             messenger.setMockMethodCallHandler(view, (call) async {
@@ -126,13 +127,23 @@ void main() {
         );
         expect(updates.last['selectedIndex'], 1);
         expect(updates.last['brightness'], 'dark');
-        expect(updates.last['bottomInset'], 34);
+        expect(updates.last, isNot(contains('bottomInset')));
         await receive('heightChanged', 97.0);
-        expect(tester.getSize(find.byType(UiKitView)).height, 97);
+        final dock = find.byType(UiKitView);
+        expect(tester.getRect(dock), const Rect.fromLTWH(0, 747, 390, 97));
         expect(
           NaviPane.floatingBottomInsetOf(tester.element(find.text('Page 1'))),
           97,
         );
+        tester.view.viewPadding = const FakeViewPadding(bottom: 21);
+        tester.view.padding = const FakeViewPadding(bottom: 21);
+        await receive('heightChanged', 84.0);
+        expect(tester.getRect(dock), const Rect.fromLTWH(0, 760, 390, 84));
+        expect(
+          NaviPane.floatingBottomInsetOf(tester.element(find.text('Page 1'))),
+          84,
+        );
+
         final taps = <int>[];
         pane.currentState!.addNaviItemTapListener(taps.add);
         await receive('select', 2);
