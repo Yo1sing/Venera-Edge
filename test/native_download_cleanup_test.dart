@@ -443,22 +443,39 @@ void main() {
       final root = await Directory.systemTemp.createTemp(
         'venera_saf_promotion_',
       );
+      addTearDown(() => root.delete(recursive: true));
       await existing(root);
-      final bytes = await File('assets/app_icon.png').readAsBytes();
+      final bytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+      );
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
         request.response.add(bytes);
         await request.response.close();
       });
+      addTearDown(() async {
+        await subscription.cancel();
+        await server.close(force: true);
+      });
       final base = 'http://127.0.0.1:${server.port}';
       final runtime = await ScriptRuntime.open(
         optionsJson: runtimeOptions(root.path),
       );
+      addTearDown(() async {
+        runtime.close();
+        try {
+          // The event stream ends after the script worker stops.
+          await runtime.nextEvent().timeout(operationTimeout);
+        } finally {
+          runtime.dispose();
+        }
+      });
       await runtime.parseSource(
         code:
             "class Fixture extends ComicSource {name='Fixture';key='fixture';version='1.0.0';comic={loadEp:()=>({images:['$base/image']})};}",
       );
       final download = await queue(runtime, root, saf: true);
+      addTearDown(download.dispose);
       String? mirror;
       final platform = () async {
         while (true) {
@@ -481,49 +498,32 @@ void main() {
           if (event['operation'] == 'removeDirectory' && error == null) return;
         }
       }();
-      try {
-        await download.add(taskJson: jsonEncode(item(base, root.path)));
-        await platform.timeout(const Duration(seconds: 10));
-        await until(() {
-          final rows = jsonDecode(download.snapshot()) as List;
-          if (rows.any((row) => row['_error'] == true)) fail(jsonEncode(rows));
-          return rows.isEmpty;
-        });
-        final store = await LocalStore.open(path: '${root.path}/local.db');
-        expect(
-          jsonDecode(
-            store.find(id: 'comic', comicType: 42)!,
-          )['downloaded_chapters'],
-          containsAll(['a', 'b']),
-        );
-        store.close();
-        store.dispose();
-        expect(
-          await File('${root.path}/local/book/b/0.png').readAsBytes(),
-          bytes,
-        );
-        expect(await File('${root.path}/local/book/a/0.png').readAsBytes(), [
-          1,
-          2,
-          3,
-        ]);
-        expect(
-          await File('${root.path}/local/book/notes.txt').readAsString(),
-          'user file',
-        );
-        expect(Directory(mirror!).existsSync(), false);
-        expect(
-          Directory('${root.path}/download_work/owners').listSync(),
-          isEmpty,
-        );
-      } finally {
-        runtime.close();
-        runtime.dispose();
-        download.dispose();
-        await subscription.cancel();
-        await server.close(force: true);
-        await root.delete(recursive: true);
-      }
+      await download.add(taskJson: jsonEncode(item(base, root.path)));
+      await until(() {
+        final rows = jsonDecode(download.snapshot()) as List;
+        if (rows.any((row) => row['_error'] == true)) fail(jsonEncode(rows));
+        return rows.isEmpty;
+      });
+      await platform.timeout(operationTimeout);
+      expect(await downloadedChapters(root), containsAll(['a', 'b']));
+      expect(
+        await File('${root.path}/local/book/b/0.png').readAsBytes(),
+        bytes,
+      );
+      expect(await File('${root.path}/local/book/a/0.png').readAsBytes(), [
+        1,
+        2,
+        3,
+      ]);
+      expect(
+        await File('${root.path}/local/book/notes.txt').readAsString(),
+        'user file',
+      );
+      expect(Directory(mirror!).existsSync(), false);
+      expect(
+        Directory('${root.path}/download_work/owners').listSync(),
+        isEmpty,
+      );
     },
   );
 }

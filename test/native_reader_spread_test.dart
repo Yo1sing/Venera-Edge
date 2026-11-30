@@ -217,12 +217,13 @@ void main() {
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       }
 
+      const viewportKey = ValueKey('reader-test-viewport');
       Future<void> show(Widget page) => tester.pumpWidget(
         MaterialApp(
           navigatorKey: App.rootNavigatorKey,
           localizationsDelegates: const [PrismLocalizations.delegate],
           builder: (_, child) => Material(child: WindowFrame(child!)),
-          home: Scaffold(body: page),
+          home: Scaffold(key: viewportKey, body: page),
         ),
       );
       Future<void> until(String label, bool Function() ready) async {
@@ -435,8 +436,12 @@ void main() {
         () => reader().eid == 'a' && !reader().isLoading && range() == (4, 6),
       );
       expect(reader().currentSourcePage, 5);
+      final gallery = find.byType(PhotoViewGallery);
+      final landscapeWidth = tester.getSize(gallery).width;
       await resize(const Size(430, 820));
-      expect(tester.getSize(find.byType(PhotoViewGallery)).width, 430);
+      final portraitWidth = tester.getSize(gallery).width;
+      expect(portraitWidth, lessThan(landscapeWidth));
+      expect(portraitWidth, tester.getSize(find.byKey(viewportKey)).width);
       expect(reader().currentSourcePage, 5);
       expect(range(), (4, 6));
       await show(const SizedBox());
