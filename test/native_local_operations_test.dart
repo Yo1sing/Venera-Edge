@@ -93,8 +93,9 @@ class Fixture {
         if (data['operation'] == 'listForRefresh' ||
             data['operation'] == 'readMetadata') {
           final id = documentIds[path];
-          if (id != null && to != id)
+          if (id != null && to != id) {
             throw StateError('Missing opaque document ID');
+          }
         }
         switch (data['operation']) {
           case 'listForRefresh':
