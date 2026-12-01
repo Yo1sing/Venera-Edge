@@ -12,6 +12,19 @@ import 'package:venera_edge/utils/io.dart' show copyDirectoryIsolate;
 import 'native_migration_test.dart' show runtimeOptions, httpOptions;
 
 const operationTimeout = Duration(seconds: 15);
+final imageBytes = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+);
+
+Future<void> closeRuntime(ScriptRuntime runtime) async {
+  runtime.close();
+  try {
+    // The script worker can still hold files until its event stream ends.
+    while (await runtime.nextEvent().timeout(operationTimeout) != null) {}
+  } finally {
+    runtime.dispose();
+  }
+}
 
 Future<void> until(bool Function() check) async {
   final elapsed = Stopwatch()..start();
@@ -153,7 +166,6 @@ void main() {
       final blocked = Completer<void>();
       final disconnected = Completer<void>();
       var hold = true;
-      final bytes = await File('assets/app_icon.png').readAsBytes();
       final subscription = server.listen((request) async {
         if (hold && request.uri.path == '/blocked') {
           final socket = await request.response.detachSocket(
@@ -170,7 +182,7 @@ void main() {
           return;
         }
         request.response.headers.set('cache-control', 'no-store');
-        request.response.add(bytes);
+        request.response.add(imageBytes);
         await request.response.close();
       });
       final runtime = await ScriptRuntime.open(
@@ -216,11 +228,11 @@ void main() {
         );
         expect(
           await File('${root.path}/local/book/b/0.png').readAsBytes(),
-          bytes,
+          imageBytes,
         );
         expect(
           await File('${root.path}/local/book/b/1.png').readAsBytes(),
-          bytes,
+          imageBytes,
         );
         expect(
           Directory('${root.path}/download_work/jobs/$oldToken').existsSync(),
@@ -237,8 +249,7 @@ void main() {
           isEmpty,
         );
       } finally {
-        runtime.close();
-        runtime.dispose();
+        await closeRuntime(runtime);
         download.dispose();
         await subscription.cancel();
         await server.close(force: true);
@@ -304,8 +315,7 @@ void main() {
         store.close();
         store.dispose();
       } finally {
-        runtime.close();
-        runtime.dispose();
+        await closeRuntime(runtime);
         download.dispose();
         await subscription.cancel();
         await server.close(force: true);
@@ -321,9 +331,8 @@ void main() {
       addTearDown(() => root.delete(recursive: true));
       await existing(root);
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final bytes = await File('assets/app_icon.png').readAsBytes();
       final subscription = server.listen((request) async {
-        request.response.add(bytes);
+        request.response.add(imageBytes);
         await request.response.close();
       });
       final base = 'http://127.0.0.1:${server.port}';
@@ -374,8 +383,7 @@ void main() {
         try {
           await platform.timeout(operationTimeout);
         } finally {
-          runtime.close();
-          runtime.dispose();
+          await closeRuntime(runtime);
           download.dispose();
           await subscription.cancel();
           await server.close(force: true);
@@ -445,12 +453,9 @@ void main() {
       );
       addTearDown(() => root.delete(recursive: true));
       await existing(root);
-      final bytes = base64Decode(
-        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
-      );
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final subscription = server.listen((request) async {
-        request.response.add(bytes);
+        request.response.add(imageBytes);
         await request.response.close();
       });
       addTearDown(() async {
@@ -461,15 +466,7 @@ void main() {
       final runtime = await ScriptRuntime.open(
         optionsJson: runtimeOptions(root.path),
       );
-      addTearDown(() async {
-        runtime.close();
-        try {
-          // The event stream ends after the script worker stops.
-          await runtime.nextEvent().timeout(operationTimeout);
-        } finally {
-          runtime.dispose();
-        }
-      });
+      addTearDown(() => closeRuntime(runtime));
       await runtime.parseSource(
         code:
             "class Fixture extends ComicSource {name='Fixture';key='fixture';version='1.0.0';comic={loadEp:()=>({images:['$base/image']})};}",
@@ -508,7 +505,7 @@ void main() {
       expect(await downloadedChapters(root), containsAll(['a', 'b']));
       expect(
         await File('${root.path}/local/book/b/0.png').readAsBytes(),
-        bytes,
+        imageBytes,
       );
       expect(await File('${root.path}/local/book/a/0.png').readAsBytes(), [
         1,
