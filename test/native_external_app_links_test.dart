@@ -26,6 +26,8 @@ import 'package:venera_edge/src/rust/frb_generated.dart';
 import 'package:venera_edge/utils/app_links.dart';
 import 'package:venera_edge/utils/translations.dart';
 
+import 'support/temp_directory.dart';
+
 void main() {
   final library = Platform.environment['VENERA_BACKEND_LIBRARY'];
   if (library == null) {
@@ -102,20 +104,7 @@ void main() {
     JsEngine().dispose();
     await server.close(force: true);
     RustLib.dispose();
-    for (var attempt = 0; ; attempt++) {
-      try {
-        await root.delete(recursive: true);
-        break;
-      } on FileSystemException catch (error) {
-        if (!Platform.isWindows ||
-            error.osError?.errorCode != 32 ||
-            attempt >= 20) {
-          rethrow;
-        }
-        // The native image worker can briefly retain the final cache file.
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-      }
-    }
+    await deleteTempDirectory(root);
   });
 
   testWidgets(

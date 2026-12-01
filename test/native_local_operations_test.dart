@@ -12,6 +12,8 @@ import 'package:venera_edge/src/rust/api/local.dart';
 import 'package:venera_edge/src/rust/api/script.dart';
 import 'package:venera_edge/src/rust/frb_generated.dart';
 
+import 'support/temp_directory.dart';
+
 class Fixture {
   final Directory directory;
   final ScriptRuntime runtime;
@@ -83,7 +85,6 @@ class Fixture {
       final event = jsonDecode(encoded);
       if (event['event'] != 'platform') continue;
       final data = session.decode(event['data']) as Map;
-      if (data['text'] == '__local_test_stop') return;
       dynamic result;
       String? error;
       try {
@@ -210,14 +211,14 @@ class Fixture {
       finish(await start(request));
 
   Future<void> close() async {
-    runtime.evaluate(
-      source:
-          "sendMessage({method:'UI',function:'showMessage',text:'__local_test_stop'})",
-    );
-    await events.timeout(const Duration(seconds: 5));
     runtime.close();
-    runtime.dispose();
-    await directory.delete(recursive: true);
+    try {
+      // The event pump ends when the native worker has released its files.
+      await events.timeout(const Duration(seconds: 5));
+    } finally {
+      runtime.dispose();
+    }
+    await deleteTempDirectory(directory);
   }
 }
 
