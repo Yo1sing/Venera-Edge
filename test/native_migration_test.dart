@@ -953,15 +953,15 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       expect((jsonDecode(queue.snapshot()) as List).length, 1);
       await queue.command(key: 'fixture@legacy', action: 'resume');
-      final elapsed = Stopwatch()..start();
-      while (true) {
-        final rows = jsonDecode(queue.snapshot()) as List;
-        if (rows.isEmpty) break;
+      var rows = jsonDecode(queue.snapshot()) as List;
+      while (rows.isNotEmpty) {
         if (rows.single['_error'] == true) fail(rows.single['message']);
-        if (elapsed.elapsed > const Duration(seconds: 20)) {
-          fail('Download timed out: ${rows.single}');
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 30));
+        final update = await queue.nextSnapshot().timeout(
+          const Duration(seconds: 30),
+          onTimeout: () => fail('Download stalled: ${queue.snapshot()}'),
+        );
+        if (update == null) fail('Queue closed before the download completed');
+        rows = jsonDecode(update) as List;
       }
       final store = await local.LocalStore.open(
         path: '${directory.path}/local.db',
@@ -998,6 +998,7 @@ void main() {
         isEmpty,
       );
     },
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test(

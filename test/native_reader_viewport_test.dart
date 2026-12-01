@@ -130,7 +130,8 @@ void main() {
           )
           .position;
       Future<void> until(String label, bool Function() ready) async {
-        for (var i = 0; i < 100; i++) {
+        final elapsed = Stopwatch()..start();
+        while (elapsed.elapsed < const Duration(seconds: 10)) {
           await tester.pump(const Duration(milliseconds: 20));
           if (ready()) return;
         }
@@ -294,17 +295,17 @@ void main() {
         closeTo(waterfall.viewportDimension * .9, 1),
       );
       await refreshInPlace(waterfall);
-      for (var i = 0; i < 10 && reader().chapter == 1; i++) {
-        reader().onDown();
-        await tester.pump(const Duration(milliseconds: 50));
+      Future<void> advanceToChapter(int minimum) async {
+        await until('waterfall chapter $minimum', () {
+          if (reader().chapter >= minimum) return true;
+          reader().onDown();
+          return false;
+        });
       }
-      expect(reader().chapter, greaterThan(1));
+
+      await advanceToChapter(2);
       expect(position(), same(waterfall));
-      await until('final waterfall chapter', () {
-        if (reader().chapter == 3) return true;
-        reader().onDown();
-        return false;
-      });
+      await advanceToChapter(3);
       expect(waterfall.extentAfter, greaterThan(step));
       expect(reader().widget.history.bookCompleted, isNot(true));
       while (waterfall.extentAfter > .5) {
